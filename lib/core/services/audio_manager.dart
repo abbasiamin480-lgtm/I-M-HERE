@@ -71,7 +71,9 @@ class AudioManager extends ChangeNotifier {
 
   AudioPlayer _createPlayer() {
     final player = AudioPlayer();
-    player.setAudioContext(_mixAudioContext);
+    player.setAudioContext(_mixAudioContext).catchError((Object e) {
+      debugPrint('AudioContext skipped: $e');
+    });
     return player;
   }
 

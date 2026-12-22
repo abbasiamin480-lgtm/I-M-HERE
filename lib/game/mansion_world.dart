@@ -12,11 +12,12 @@ class MansionWorld extends World {
   MansionWorld({required this.controller});
 
   final NetworkController controller;
+  String? loadError;
 
   final Map<String, PlayerActor> _actors = {};
-  late final _FogOfWarComponent _fogComponent;
-  late final _MonsterRipplesComponent _ripplesComponent;
-  late final _CageAlertIndicatorsComponent _cageIndicatorsComponent;
+  FogOfWarComponent? _fogComponent;
+  _MonsterRipplesComponent? _ripplesComponent;
+  _CageAlertIndicatorsComponent? _cageIndicatorsComponent;
 
   PlayerActor? get localActor => _actors[controller.localPlayerId];
 
@@ -29,25 +30,31 @@ class MansionWorld extends World {
   }
 
   Iterable<PlayerActor> get actors => _actors.values;
+  FogOfWarComponent? get fogComponent => _fogComponent;
 
   @override
   Future<void> onLoad() async {
-    await super.onLoad();
+    try {
+      await super.onLoad();
 
-    add(_MansionFloorComponent());
-    add(_MansionWallsComponent());
-    add(_MansionInteractablesComponent(controller: controller));
+      await add(_MansionFloorComponent());
+      await add(_MansionWallsComponent());
+      await add(_MansionInteractablesComponent(controller: controller));
 
-    _fogComponent = _FogOfWarComponent(worldRef: this);
-    add(_fogComponent);
+      _fogComponent = FogOfWarComponent(worldRef: this);
+      await add(_fogComponent!);
 
-    _ripplesComponent = _MonsterRipplesComponent(worldRef: this);
-    add(_ripplesComponent);
+      _ripplesComponent = _MonsterRipplesComponent(worldRef: this);
+      await add(_ripplesComponent!);
 
-    _cageIndicatorsComponent = _CageAlertIndicatorsComponent(worldRef: this);
-    add(_cageIndicatorsComponent);
+      _cageIndicatorsComponent = _CageAlertIndicatorsComponent(worldRef: this);
+      await add(_cageIndicatorsComponent!);
 
-    syncPlayers(controller.players);
+      syncPlayers(controller.players);
+    } catch (e, st) {
+      loadError = 'MansionWorld.onLoad failed: $e';
+      debugPrint('[MansionWorld] onLoad error: $e\n$st');
+    }
   }
 
   void syncPlayers(List<PlayerInfo> players) {
@@ -184,9 +191,9 @@ class _MansionWallsComponent extends Component {
 
   @override
   void render(Canvas canvas) {
-    final wallFill = Paint()..color = const Color(0xFF4A4E69);
+    final wallFill = Paint()..color = const Color(0xFF5C627D);
     final wallTrim = Paint()
-      ..color = const Color(0xFF8389B0)
+      ..color = const Color(0xFF8E95B8)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.4;
 
@@ -647,11 +654,12 @@ class PlayerActor extends PositionComponent {
   }
 }
 
-class _FogOfWarComponent extends Component {
-  _FogOfWarComponent({required this.worldRef});
+class FogOfWarComponent extends Component {
+  FogOfWarComponent({required this.worldRef});
 
   final MansionWorld worldRef;
 
+  static const double _darkExtent = 3000.0;
   static const double _personalGlowRadius = 78.0;
   static const double _closetPeepholeRadius = 54.0;
   static const double _flashlightRange = 270.0;
@@ -660,12 +668,12 @@ class _FogOfWarComponent extends Component {
   static const double _hunterFlashlightHalfAngle = 0.38;
 
   @override
-  int get priority => 20;
+  int get priority => 1000;
 
   @override
   void render(Canvas canvas) {
     final actor = worldRef.cameraActor;
-    if (actor == null) return;
+    if (actor == null || !actor.isMounted) return;
 
     final origin = Offset(actor.position.x, actor.position.y);
     final angle = actor.renderAngle;
@@ -712,75 +720,108 @@ class _FogOfWarComponent extends Component {
       );
     }
 
+    final lightCutoutPath = conePoly != null
+        ? Path.combine(PathOperation.union, glowPoly, conePoly)
+        : glowPoly;
+
+    // 1. Warm subtle beam tint inside the flashlight cone (BlendMode.srcOver).
     if (conePoly != null) {
       final tintColor =
           isHunter ? HorrorColors.glowingEmber : HorrorColors.flashlightAmber;
       canvas.drawPath(
         conePoly,
         Paint()
+          ..blendMode = BlendMode.srcOver
           ..shader = RadialGradient(
             colors: [
-              tintColor.withValues(alpha: isHunter ? 0.22 : 0.20),
+              tintColor.withValues(alpha: isHunter ? 0.16 : 0.14),
               tintColor.withValues(alpha: 0.03),
               Colors.transparent,
             ],
-            stops: const [0.0, 0.7, 1.0],
+            stops: const [0.0, 0.65, 1.0],
           ).createShader(
             Rect.fromCircle(center: origin, radius: activeRange),
           ),
       );
     }
 
-    final camera = worldRef.findGame()?.camera;
-    final rawBounds = camera != null && !camera.visibleWorldRect.isEmpty
-        ? camera.visibleWorldRect
-        : const Rect.fromLTWH(0, 0, MansionLayout.width, MansionLayout.height);
-    final layerBounds = rawBounds.inflate(96);
-    if (layerBounds.isEmpty || !layerBounds.isFinite) {
-      return;
-    }
-
-    canvas.saveLayer(layerBounds, Paint());
-    canvas.drawRect(
-      layerBounds,
-      Paint()..color = const Color(0xFF000000),
-    );
-
-    canvas.drawPath(
-      glowPoly,
-      Paint()
-        ..blendMode = BlendMode.dstOut
-        ..shader = RadialGradient(
-          colors: [
-            Colors.white,
-            Colors.white.withValues(alpha: isHiding ? 0.65 : 0.85),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.42, 1.0],
-        ).createShader(
-          Rect.fromCircle(center: origin, radius: glowRadius),
-        ),
-    );
-
-    if (conePoly != null) {
+    // 2. Soft edge vignette inside the illuminated area (transparent center -> black edge)
+    //    so the center around player/cone is 100% clear on all Android GPUs.
+    if (conePoly == null) {
       canvas.drawPath(
-        conePoly,
+        glowPoly,
         Paint()
-          ..blendMode = BlendMode.dstOut
+          ..blendMode = BlendMode.srcOver
           ..shader = RadialGradient(
             colors: [
-              Colors.white,
-              Colors.white.withValues(alpha: 0.90),
               Colors.transparent,
+              Color(isHiding ? 0x88000000 : 0x55000000),
+              const Color(0xFF000000),
             ],
             stops: const [0.0, 0.50, 1.0],
           ).createShader(
+            Rect.fromCircle(center: origin, radius: glowRadius),
+          ),
+      );
+    } else {
+      canvas.drawPath(
+        conePoly,
+        Paint()
+          ..blendMode = BlendMode.srcOver
+          ..shader = RadialGradient(
+            colors: const [
+              Colors.transparent,
+              Color(0x1E000000),
+              Color(0x99000000),
+              Color(0xFF000000),
+            ],
+            stops: const [0.0, 0.52, 0.85, 1.0],
+          ).createShader(
             Rect.fromCircle(center: origin, radius: activeRange),
+          ),
+      );
+
+      final rearGlowOnly =
+          Path.combine(PathOperation.difference, glowPoly, conePoly);
+      canvas.drawPath(
+        rearGlowOnly,
+        Paint()
+          ..blendMode = BlendMode.srcOver
+          ..shader = RadialGradient(
+            colors: const [
+              Colors.transparent,
+              Color(0x55000000),
+              Color(0xFF000000),
+            ],
+            stops: const [0.0, 0.45, 1.0],
+          ).createShader(
+            Rect.fromCircle(center: origin, radius: glowRadius),
           ),
       );
     }
 
-    canvas.restore();
+    // 3. Solid 100% opaque #000000 darkness in world space outside lightCutoutPath
+    //    via PathOperation.difference (zero saveLayer, zero BlendMode.dstOut).
+    final fullDarkRect = Rect.fromLTWH(
+      origin.dx - _darkExtent,
+      origin.dy - _darkExtent,
+      _darkExtent * 2,
+      _darkExtent * 2,
+    );
+    final fullRectPath = Path()..addRect(fullDarkRect);
+    final darknessPath = Path.combine(
+      PathOperation.difference,
+      fullRectPath,
+      lightCutoutPath,
+    );
+
+    canvas.drawPath(
+      darknessPath,
+      Paint()
+        ..color = const Color(0xFF000000)
+        ..style = PaintingStyle.fill
+        ..blendMode = BlendMode.srcOver,
+    );
   }
 
   Path _buildRadialVisibilityPath({
@@ -831,7 +872,7 @@ class _MonsterRipplesComponent extends Component {
   double _elapsed = 0.0;
 
   @override
-  int get priority => 25;
+  int get priority => 1010;
 
   @override
   void update(double dt) {
@@ -922,7 +963,7 @@ class _CageAlertIndicatorsComponent extends Component {
   double _elapsed = 0.0;
 
   @override
-  int get priority => 26;
+  int get priority => 1020;
 
   @override
   void update(double dt) {

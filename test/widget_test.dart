@@ -8,6 +8,7 @@ import 'package:lights_out_the_hunt/core/theme/horror_theme.dart';
 import 'package:lights_out_the_hunt/game/bot_ai_controller.dart';
 import 'package:lights_out_the_hunt/game/lights_out_game.dart';
 import 'package:lights_out_the_hunt/game/mansion_layout.dart';
+import 'package:lights_out_the_hunt/game/mansion_world.dart';
 import 'package:lights_out_the_hunt/game/mansion_pathfinder.dart';
 import 'package:lights_out_the_hunt/main.dart';
 import 'package:lights_out_the_hunt/network/game_client.dart';
@@ -1032,9 +1033,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      // Tap START HUNT -> enters GameScreen
+      // Tap START HUNT -> enters GameScreen (pump past MaterialPageRoute 300ms transition)
       await tester.tap(find.text('START HUNT'));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 450));
       await tester.pump(const Duration(milliseconds: 450));
 
       expect(find.byType(GameScreen), findsOneWidget);
@@ -1095,6 +1098,70 @@ void main() {
       await tester.tap(find.text('LEAVE MATCH'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+    },
+  );
+
+  testWidgets(
+    'Phone aspect ratio (800x360 @ 3.0 DPR) mounts MansionWorld, FogOfWarComponent & bots with zero errors',
+    (WidgetTester tester) async {
+      // 800x360 logical dp at devicePixelRatio 3.0 => 2400x1080 physical px
+      tester.view.physicalSize = const Size(2400, 1080);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final controller = NetworkController();
+      addTearDown(controller.dispose);
+
+      await tester.runAsync(() async {
+        await controller.startOfflineBotMatch(
+          playerName: 'PhoneTester',
+          colorValue: 0xFFFF3B30,
+          botCount: 4,
+          difficulty: BotDifficulty.normal,
+          rolePreference: BotRolePreference.survivor,
+          navigate: false,
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HorrorPalette.buildTheme(),
+          home: GameScreen(controller: controller),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final gameWidgetFinder = find.byType(GameWidget<LightsOutGame>);
+      expect(gameWidgetFinder, findsOneWidget);
+      final size = tester.getSize(gameWidgetFinder);
+      expect(size.width, 800.0);
+      expect(size.height, 360.0);
+
+      final game = tester.widget<GameWidget<LightsOutGame>>(gameWidgetFinder).game!;
+      expect(game.isMounted, isTrue);
+      expect(game.world.isMounted, isTrue);
+      expect(game.world.loadError, isNull);
+      expect(game.errorNotifier.value, isNull);
+      expect(find.textContaining('RENDER ERROR:'), findsNothing);
+
+      final fogs = game.world.children.query<FogOfWarComponent>();
+      expect(fogs, hasLength(1));
+      expect(fogs.first.isMounted, isTrue);
+      expect(fogs.first.priority, 1000);
+
+      final localActor = game.world.localActor;
+      expect(localActor, isNotNull);
+      expect(localActor!.isMounted, isTrue);
+      expect(game.world.actors.length, 5);
+      expect(game.camera.viewfinder.anchor, Anchor.center);
+      expect(game.camera.viewfinder.position.x, closeTo(localActor.position.x, 5.0));
+      expect(game.camera.viewfinder.position.y, closeTo(localActor.position.y, 5.0));
+
+      await tester.runAsync(() => controller.leaveSession());
     },
   );
 }

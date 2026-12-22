@@ -14,6 +14,7 @@ class LightsOutGame extends FlameGame<MansionWorld> {
       : super(world: MansionWorld(controller: controller));
 
   final NetworkController controller;
+  final ValueNotifier<String?> errorNotifier = ValueNotifier<String?>(null);
   final Random _rng = Random();
 
   PlayerActor? _followedActor;
@@ -36,15 +37,35 @@ class LightsOutGame extends FlameGame<MansionWorld> {
 
   @override
   Future<void> onLoad() async {
-    await super.onLoad();
-    camera.viewfinder.anchor = Anchor.center;
-    world.syncPlayers(controller.players);
-    _attachCameraToTarget();
+    try {
+      await super.onLoad();
+      camera.viewfinder.anchor = Anchor.center;
+      world.syncPlayers(controller.players);
+      if (world.loadError != null) {
+        errorNotifier.value ??= world.loadError;
+      }
+      _attachCameraToTarget();
+    } catch (e, st) {
+      debugPrint('[LightsOutGame] onLoad error: $e\n$st');
+      errorNotifier.value = 'Game load error: $e';
+    }
+  }
+
+  @override
+  void onRemove() {
+    errorNotifier.dispose();
+    super.onRemove();
   }
 
   void _attachCameraToTarget() {
     final targetActor = world.cameraActor;
     if (targetActor == null) return;
+
+    if (!targetActor.isMounted) {
+      // Snap viewfinder immediately to spawn coordinates before actor finishes mounting.
+      camera.viewfinder.position = targetActor.position.clone();
+      return;
+    }
 
     if (!identical(_followedActor, targetActor)) {
       _followedActor = targetActor;
@@ -65,21 +86,26 @@ class LightsOutGame extends FlameGame<MansionWorld> {
 
   @override
   void update(double dt) {
-    world.syncPlayers(controller.players);
-    _attachCameraToTarget();
+    try {
+      world.syncPlayers(controller.players);
+      _attachCameraToTarget();
 
-    super.update(dt);
+      super.update(dt);
 
-    final targetActor = world.cameraActor;
-    if (targetActor != null && _shakeTimeRemaining > 0.0) {
-      _shakeTimeRemaining = max(0.0, _shakeTimeRemaining - dt);
-      final decay = (_shakeTimeRemaining / _shakeDuration).clamp(0.0, 1.0);
-      final mag = _shakeIntensity * decay;
-      camera.viewfinder.position = targetActor.position +
-          Vector2(
-            (_rng.nextDouble() * 2.0 - 1.0) * mag,
-            (_rng.nextDouble() * 2.0 - 1.0) * mag,
-          );
+      final targetActor = world.cameraActor;
+      if (targetActor != null && _shakeTimeRemaining > 0.0) {
+        _shakeTimeRemaining = max(0.0, _shakeTimeRemaining - dt);
+        final decay = (_shakeTimeRemaining / _shakeDuration).clamp(0.0, 1.0);
+        final mag = _shakeIntensity * decay;
+        camera.viewfinder.position = targetActor.position +
+            Vector2(
+              (_rng.nextDouble() * 2.0 - 1.0) * mag,
+              (_rng.nextDouble() * 2.0 - 1.0) * mag,
+            );
+      }
+    } catch (e, st) {
+      debugPrint('[LightsOutGame] update error: $e\n$st');
+      errorNotifier.value ??= 'Game update error: $e';
     }
   }
 }

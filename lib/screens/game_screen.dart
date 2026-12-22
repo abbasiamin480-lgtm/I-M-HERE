@@ -671,6 +671,41 @@ class _GameScreenState extends State<GameScreen>
                                 phase != NetworkProtocol.phaseEnded)
                               _buildPauseOverlay(),
                             if (_showDebugHud) _buildDebugHud(local, phase),
+                            Positioned(
+                              left: 16,
+                              right: 16,
+                              bottom: 16,
+                              child: IgnorePointer(
+                                child: ValueListenableBuilder<String?>(
+                                  valueListenable: _game.errorNotifier,
+                                  builder: (context, errorMsg, _) {
+                                    if (errorMsg == null) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xE68A0B0B),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: Colors.redAccent,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        'RENDER ERROR: $errorMsg',
+                                        style: const TextStyle(
+                                          fontFamily: HorrorPalette.hudFont,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
                           ],
                         ),
                       ),
