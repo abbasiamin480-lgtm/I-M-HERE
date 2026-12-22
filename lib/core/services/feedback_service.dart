@@ -1,17 +1,15 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:vibration/vibration.dart';
 
 import 'audio_manager.dart';
+import 'platform_env.dart';
 
 class FeedbackService {
   FeedbackService._();
 
   static final FeedbackService instance = FeedbackService._();
 
-  bool get _isTestEnv =>
-      !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+  bool get _isTestEnv => !kIsWeb && isFlutterTest;
 
   Future<void> playClick() => AudioManager.instance.playClick();
 

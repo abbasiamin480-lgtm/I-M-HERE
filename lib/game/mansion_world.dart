@@ -46,6 +46,8 @@ class MansionWorld extends World {
 
     _cageIndicatorsComponent = _CageAlertIndicatorsComponent(worldRef: this);
     add(_cageIndicatorsComponent);
+
+    syncPlayers(controller.players);
   }
 
   void syncPlayers(List<PlayerInfo> players) {
@@ -85,8 +87,8 @@ class _MansionFloorComponent extends Component {
       canvas.drawRect(room.bounds, Paint()..color = room.floorColor);
 
       final plankPaint = Paint()
-        ..color = Colors.white.withValues(alpha: 0.03)
-        ..strokeWidth = 1.0;
+        ..color = Colors.white.withValues(alpha: 0.08)
+        ..strokeWidth = 1.1;
 
       if (room.name == 'KITCHEN') {
         for (double x = room.bounds.left; x <= room.bounds.right; x += 48) {
@@ -118,12 +120,12 @@ class _MansionFloorComponent extends Component {
         if (rug.width > 60 && rug.height > 60) {
           canvas.drawRect(
             rug,
-            Paint()..color = room.accentColor!.withValues(alpha: 0.32),
+            Paint()..color = room.accentColor!.withValues(alpha: 0.48),
           );
           canvas.drawRect(
             rug,
             Paint()
-              ..color = HorrorColors.flashlightAmber.withValues(alpha: 0.07)
+              ..color = HorrorColors.flashlightAmber.withValues(alpha: 0.16)
               ..style = PaintingStyle.stroke
               ..strokeWidth = 2,
           );
@@ -137,7 +139,7 @@ class _MansionFloorComponent extends Component {
             fontFamily: HorrorPalette.hudFont,
             fontSize: 22,
             letterSpacing: 3.0,
-            color: HorrorColors.boneWhite.withValues(alpha: 0.14),
+            color: HorrorColors.boneWhite.withValues(alpha: 0.26),
           ),
         ),
         textDirection: TextDirection.ltr,
@@ -182,22 +184,22 @@ class _MansionWallsComponent extends Component {
 
   @override
   void render(Canvas canvas) {
-    final wallFill = Paint()..color = const Color(0xFF0E1017);
+    final wallFill = Paint()..color = const Color(0xFF4A4E69);
     final wallTrim = Paint()
-      ..color = const Color(0xFF2B3042)
+      ..color = const Color(0xFF8389B0)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.2;
+      ..strokeWidth = 2.4;
 
     for (final wall in MansionLayout.structuralWalls) {
       canvas.drawRect(wall, wallFill);
       canvas.drawRect(wall, wallTrim);
     }
 
-    final propFill = Paint()..color = const Color(0xFF1F1616);
+    final propFill = Paint()..color = const Color(0xFF3E2B2A);
     final propTrim = Paint()
-      ..color = const Color(0xFF4B332C)
+      ..color = const Color(0xFF8D6557)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0;
+      ..strokeWidth = 2.2;
 
     for (final prop in MansionLayout.interiorProps) {
       canvas.drawRRect(
@@ -284,14 +286,14 @@ class _MansionInteractablesComponent extends Component {
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, const Radius.circular(4)),
-        Paint()..color = const Color(0xFF281C18),
+        Paint()..color = const Color(0xFF4D352B),
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, const Radius.circular(4)),
         Paint()
-          ..color = const Color(0xFF6B4C3B)
+          ..color = const Color(0xFFA0745A)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.0,
+          ..strokeWidth = 2.2,
       );
       // Wooden wardrobe door split & slats
       canvas.drawLine(
@@ -650,10 +652,12 @@ class _FogOfWarComponent extends Component {
 
   final MansionWorld worldRef;
 
-  static const double _personalGlowRadius = 132.0;
-  static const double _closetPeepholeRadius = 76.0;
-  static const double _flashlightRange = 435.0;
-  static const double _flashlightHalfAngle = 0.42;
+  static const double _personalGlowRadius = 78.0;
+  static const double _closetPeepholeRadius = 54.0;
+  static const double _flashlightRange = 270.0;
+  static const double _hunterFlashlightRange = 255.0;
+  static const double _flashlightHalfAngle = 0.34;
+  static const double _hunterFlashlightHalfAngle = 0.38;
 
   @override
   int get priority => 20;
@@ -669,6 +673,9 @@ class _FogOfWarComponent extends Component {
     final flashlightOn =
         actor.player.flashlightOn && actor.player.isAlive && !isHiding;
     final isHunter = actor.player.isHunter;
+    final activeRange = isHunter ? _hunterFlashlightRange : _flashlightRange;
+    final activeHalfAngle =
+        isHunter ? _hunterFlashlightHalfAngle : _flashlightHalfAngle;
 
     final closedDoorRects = [
       for (final d in worldRef.controller.slamDoors)
@@ -692,14 +699,14 @@ class _FogOfWarComponent extends Component {
     if (flashlightOn) {
       final nearbyForCone = MansionLayout.wallsNear(
         origin,
-        _flashlightRange,
+        activeRange,
         extraClosedDoors: closedDoorRects,
       );
       conePoly = _buildConeVisibilityPath(
         origin: origin,
         angle: angle,
-        halfAngle: isHunter ? 0.48 : _flashlightHalfAngle,
-        range: isHunter ? 405.0 : _flashlightRange,
+        halfAngle: activeHalfAngle,
+        range: activeRange,
         steps: 46,
         walls: nearbyForCone,
       );
@@ -719,25 +726,24 @@ class _FogOfWarComponent extends Component {
             ],
             stops: const [0.0, 0.7, 1.0],
           ).createShader(
-            Rect.fromCircle(center: origin, radius: _flashlightRange),
+            Rect.fromCircle(center: origin, radius: activeRange),
           ),
       );
     }
 
     final camera = worldRef.findGame()?.camera;
-    final layerBounds = camera != null
-        ? camera.visibleWorldRect.inflate(96)
-        : const Rect.fromLTWH(
-            -100,
-            -100,
-            MansionLayout.width + 200,
-            MansionLayout.height + 200,
-          );
+    final rawBounds = camera != null && !camera.visibleWorldRect.isEmpty
+        ? camera.visibleWorldRect
+        : const Rect.fromLTWH(0, 0, MansionLayout.width, MansionLayout.height);
+    final layerBounds = rawBounds.inflate(96);
+    if (layerBounds.isEmpty || !layerBounds.isFinite) {
+      return;
+    }
 
     canvas.saveLayer(layerBounds, Paint());
     canvas.drawRect(
       layerBounds,
-      Paint()..color = Color(isHiding ? 0xFA050508 : 0xF0050508),
+      Paint()..color = const Color(0xFF000000),
     );
 
     canvas.drawPath(
@@ -747,10 +753,10 @@ class _FogOfWarComponent extends Component {
         ..shader = RadialGradient(
           colors: [
             Colors.white,
-            Colors.white.withValues(alpha: isHiding ? 0.55 : 0.78),
+            Colors.white.withValues(alpha: isHiding ? 0.65 : 0.85),
             Colors.transparent,
           ],
-          stops: const [0.0, 0.55, 1.0],
+          stops: const [0.0, 0.42, 1.0],
         ).createShader(
           Rect.fromCircle(center: origin, radius: glowRadius),
         ),
@@ -764,12 +770,12 @@ class _FogOfWarComponent extends Component {
           ..shader = RadialGradient(
             colors: [
               Colors.white,
-              Colors.white.withValues(alpha: 0.88),
+              Colors.white.withValues(alpha: 0.90),
               Colors.transparent,
             ],
-            stops: const [0.0, 0.65, 1.0],
+            stops: const [0.0, 0.50, 1.0],
           ).createShader(
-            Rect.fromCircle(center: origin, radius: _flashlightRange),
+            Rect.fromCircle(center: origin, radius: activeRange),
           ),
       );
     }

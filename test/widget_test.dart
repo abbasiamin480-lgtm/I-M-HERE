@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'package:flame/components.dart';
+import 'package:flame/game.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lights_out_the_hunt/core/services/audio_manager.dart';
 import 'package:lights_out_the_hunt/core/theme/horror_theme.dart';
 import 'package:lights_out_the_hunt/game/bot_ai_controller.dart';
+import 'package:lights_out_the_hunt/game/lights_out_game.dart';
 import 'package:lights_out_the_hunt/game/mansion_layout.dart';
 import 'package:lights_out_the_hunt/game/mansion_pathfinder.dart';
 import 'package:lights_out_the_hunt/main.dart';
@@ -1005,4 +1008,93 @@ void main() {
     expect(controller.localPlayer?.isHunter, isTrue);
     await controller.leaveSession();
   });
+
+  testWidgets(
+    'Splash -> Start -> Offline vs Bots -> START HUNT mounts GameScreen & camera follows player',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(const LightsOutApp(skipSplashDelay: true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+
+      // Tap START -> Mode Selection
+      await tester.tap(find.text('START'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+
+      // Tap OFFLINE VS BOTS -> Bot Setup
+      await tester.tap(find.text('OFFLINE VS BOTS'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Tap START HUNT -> enters GameScreen
+      await tester.tap(find.text('START HUNT'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+
+      expect(find.byType(GameScreen), findsOneWidget);
+      final gameWidgetFinder = find.byType(GameWidget<LightsOutGame>);
+      expect(gameWidgetFinder, findsOneWidget);
+
+      final gameBoxSize = tester.getSize(gameWidgetFinder);
+      expect(gameBoxSize.width, 1280.0);
+      expect(gameBoxSize.height, 720.0);
+
+      expect(find.text('SPREAD OUT...'), findsOneWidget);
+      expect(find.textContaining('FUSES: 0/4'), findsOneWidget);
+
+      // Verify LightsOutGame world, actors, and camera tracking
+      final gameWidget =
+          tester.widget<GameWidget<LightsOutGame>>(gameWidgetFinder);
+      final game = gameWidget.game!;
+      expect(game.isMounted, isTrue);
+
+      // Advance a few frames so Flame mounts MansionWorld, actors & runs update()
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(game.world.isMounted, isTrue);
+      expect(game.camera.viewfinder.anchor, Anchor.center);
+
+      final localActor = game.world.localActor;
+      expect(localActor, isNotNull);
+      expect(
+        MansionLayout.roomNameAt(localActor!.position.x, localActor.position.y),
+        'FOYER',
+      );
+      expect(game.world.actors.length, 5);
+      for (final actor in game.world.actors) {
+        expect(actor.position.x, inInclusiveRange(24.0, MansionLayout.width - 24.0));
+        expect(actor.position.y, inInclusiveRange(24.0, MansionLayout.height - 24.0));
+      }
+
+      // Camera must be centered on localActor (NOT stuck at 0,0!)
+      final camPos = game.camera.viewfinder.position;
+      expect(camPos.x, closeTo(localActor.position.x, 5.0));
+      expect(camPos.y, closeTo(localActor.position.y, 5.0));
+      expect(
+        game.camera.visibleWorldRect.contains(
+          Offset(localActor.position.x, localActor.position.y),
+        ),
+        isTrue,
+      );
+
+      // Toggle Debug HUD and confirm diagnostics appear
+      await tester.tap(find.byIcon(Icons.bug_report));
+      await tester.pump();
+      expect(find.textContaining('DBG | Phase: roam'), findsOneWidget);
+
+      // Cleanly leave match before disposing test widget tree
+      await tester.tap(find.byIcon(Icons.settings));
+      await tester.pump();
+      await tester.tap(find.text('LEAVE MATCH'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    },
+  );
 }

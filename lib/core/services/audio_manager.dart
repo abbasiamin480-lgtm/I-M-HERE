@@ -1,7 +1,7 @@
-import 'dart:io';
-
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+
+import 'platform_env.dart';
 
 /// Singleton audio engine with dedicated channels so SFX never interrupt
 /// the continuous background music (`assets/audio/bgm_im_here.mp3`).
@@ -38,8 +38,7 @@ class AudioManager extends ChangeNotifier {
   double get effectiveBgmVolume => _bgmMuted ? 0.0 : _bgmVolume;
   double get effectiveSfxVolume => _sfxMuted ? 0.0 : _sfxVolume;
 
-  bool get _isTestEnv =>
-      !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+  bool get _isTestEnv => !kIsWeb && isFlutterTest;
 
   AudioContext get _mixAudioContext => AudioContextConfig(
         focus: AudioContextConfigFocus.mixWithOthers,

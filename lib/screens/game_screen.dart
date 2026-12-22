@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flame/game.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -53,6 +54,7 @@ class _GameScreenState extends State<GameScreen>
   int _lastClosedDoorCount = 0;
   bool _showYouDiedOverlay = false;
   bool _showPauseMenu = false;
+  bool _showDebugHud = false;
   DateTime _lastHeartbeatAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   Timer? _inputTimer;
@@ -77,6 +79,7 @@ class _GameScreenState extends State<GameScreen>
     _lastClosedDoorCount =
         widget.controller.slamDoors.where((d) => d.isClosed).length;
     widget.controller.addListener(_onNetworkStateChanged);
+    HardwareKeyboard.instance.addHandler(_onHardwareKeyEvent);
 
     _inputTimer = Timer.periodic(
       const Duration(milliseconds: 50),
@@ -90,6 +93,7 @@ class _GameScreenState extends State<GameScreen>
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onHardwareKeyEvent);
     widget.controller.removeListener(_onNetworkStateChanged);
     FeedbackService.instance.stopMonsterProximity();
     _inputTimer?.cancel();
@@ -364,34 +368,44 @@ class _GameScreenState extends State<GameScreen>
     _dispatchInput();
   }
 
+  bool _onHardwareKeyEvent(KeyEvent event) {
+    if (!mounted) return false;
+    if (event is KeyDownEvent) {
+      _pressedKeys.add(event.logicalKey);
+      if (event.logicalKey == LogicalKeyboardKey.keyF) {
+        setState(() => _flashlightOn = !_flashlightOn);
+      } else if (event.logicalKey == LogicalKeyboardKey.keyG) {
+        _triggerInteract();
+      } else if (event.logicalKey == LogicalKeyboardKey.space) {
+        _triggerLunge();
+      } else if (event.logicalKey == LogicalKeyboardKey.keyE) {
+        _triggerBloodSense();
+      } else if (event.logicalKey == LogicalKeyboardKey.f3) {
+        setState(() => _showDebugHud = !_showDebugHud);
+      }
+    } else if (event is KeyUpEvent) {
+      _pressedKeys.remove(event.logicalKey);
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
       canPop: false,
       child: Scaffold(
         backgroundColor: HorrorColors.pitchBlack,
-        body: KeyboardListener(
-          focusNode: _focusNode,
-          autofocus: true,
-          onKeyEvent: (event) {
-            if (event is KeyDownEvent) {
-              _pressedKeys.add(event.logicalKey);
-              if (event.logicalKey == LogicalKeyboardKey.keyF) {
-                setState(() => _flashlightOn = !_flashlightOn);
-              } else if (event.logicalKey == LogicalKeyboardKey.keyG) {
-                _triggerInteract();
-              } else if (event.logicalKey == LogicalKeyboardKey.space) {
-                _triggerLunge();
-              } else if (event.logicalKey == LogicalKeyboardKey.keyE) {
-                _triggerBloodSense();
-              }
-            } else if (event is KeyUpEvent) {
-              _pressedKeys.remove(event.logicalKey);
-            }
-          },
+        body: SizedBox.expand(
           child: Stack(
+            fit: StackFit.expand,
             children: [
-              GameWidget(game: _game),
+              Positioned.fill(
+                child: GameWidget(
+                  game: _game,
+                  focusNode: _focusNode,
+                  autofocus: true,
+                ),
+              ),
               ListenableBuilder(
                 listenable: widget.controller,
                 builder: (context, _) {
@@ -493,6 +507,39 @@ class _GameScreenState extends State<GameScreen>
                                         textColor: HorrorColors.boneWhite,
                                       ),
                                       const SizedBox(width: 8),
+                                      if (kDebugMode) ...[
+                                        InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          onTap: () => setState(
+                                            () =>
+                                                _showDebugHud = !_showDebugHud,
+                                          ),
+                                          child: Container(
+                                            padding: const EdgeInsets.all(6),
+                                            decoration: BoxDecoration(
+                                              color: HorrorColors.pitchBlack
+                                                  .withValues(alpha: 0.84),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: _showDebugHud
+                                                    ? HorrorColors.glowingEmber
+                                                    : HorrorColors.slateBorder,
+                                                width: 1.4,
+                                              ),
+                                            ),
+                                            child: Icon(
+                                              Icons.bug_report,
+                                              size: 18,
+                                              color: _showDebugHud
+                                                  ? HorrorColors.glowingEmber
+                                                  : HorrorColors.ashGrey,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                      ],
                                       InkWell(
                                         borderRadius: BorderRadius.circular(8),
                                         onTap: _togglePauseMenu,
@@ -623,6 +670,7 @@ class _GameScreenState extends State<GameScreen>
                             if (_showPauseMenu &&
                                 phase != NetworkProtocol.phaseEnded)
                               _buildPauseOverlay(),
+                            if (_showDebugHud) _buildDebugHud(local, phase),
                           ],
                         ),
                       ),
@@ -631,6 +679,42 @@ class _GameScreenState extends State<GameScreen>
                 },
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDebugHud(PlayerInfo? local, String phase) {
+    final camPos = _game.camera.viewfinder.position;
+    final actor = _game.world.cameraActor;
+    final playerPos = actor != null
+        ? '(${actor.position.x.toStringAsFixed(0)}, ${actor.position.y.toStringAsFixed(0)})'
+        : local != null
+            ? '(${local.x.toStringAsFixed(0)}, ${local.y.toStringAsFixed(0)})'
+            : 'none';
+    return Positioned(
+      left: 14,
+      top: 52,
+      child: IgnorePointer(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: HorrorColors.pitchBlack.withValues(alpha: 0.82),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: HorrorColors.flashlightAmber.withValues(alpha: 0.7),
+            ),
+          ),
+          child: Text(
+            'DBG | Phase: $phase | Player: $playerPos | '
+            'Cam: (${camPos.x.toStringAsFixed(0)}, ${camPos.y.toStringAsFixed(0)}) | '
+            'Actors: ${_game.world.actors.length}',
+            style: const TextStyle(
+              fontFamily: HorrorPalette.hudFont,
+              fontSize: 11,
+              color: HorrorColors.flashlightAmber,
+            ),
           ),
         ),
       ),

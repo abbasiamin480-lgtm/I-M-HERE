@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flame/components.dart';
 import 'package:flame/game.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/horror_theme.dart';
@@ -15,6 +16,8 @@ class LightsOutGame extends FlameGame<MansionWorld> {
   final NetworkController controller;
   final Random _rng = Random();
 
+  PlayerActor? _followedActor;
+  bool _loggedInitialAttach = false;
   double _shakeTimeRemaining = 0.0;
   double _shakeDuration = 0.45;
   double _shakeIntensity = 0.0;
@@ -35,30 +38,48 @@ class LightsOutGame extends FlameGame<MansionWorld> {
   Future<void> onLoad() async {
     await super.onLoad();
     camera.viewfinder.anchor = Anchor.center;
+    world.syncPlayers(controller.players);
+    _attachCameraToTarget();
+  }
+
+  void _attachCameraToTarget() {
+    final targetActor = world.cameraActor;
+    if (targetActor == null) return;
+
+    if (!identical(_followedActor, targetActor)) {
+      _followedActor = targetActor;
+      camera.follow(targetActor, snap: true);
+      camera.viewfinder.position = targetActor.position.clone();
+
+      if (kDebugMode && !_loggedInitialAttach) {
+        _loggedInitialAttach = true;
+        debugPrint(
+          '[LightsOutGame] Camera following ${targetActor.player.name} '
+          'at (${targetActor.position.x.toStringAsFixed(1)}, '
+          '${targetActor.position.y.toStringAsFixed(1)}), '
+          'phase=${controller.gamePhase}',
+        );
+      }
+    }
   }
 
   @override
   void update(double dt) {
+    world.syncPlayers(controller.players);
+    _attachCameraToTarget();
+
     super.update(dt);
 
-    world.syncPlayers(controller.players);
-
     final targetActor = world.cameraActor;
-    if (targetActor != null) {
-      final alpha = (dt * 12.0).clamp(0.0, 1.0);
-      camera.viewfinder.position.lerp(targetActor.position, alpha);
-    }
-
-    if (_shakeTimeRemaining > 0.0) {
+    if (targetActor != null && _shakeTimeRemaining > 0.0) {
       _shakeTimeRemaining = max(0.0, _shakeTimeRemaining - dt);
       final decay = (_shakeTimeRemaining / _shakeDuration).clamp(0.0, 1.0);
       final mag = _shakeIntensity * decay;
-      camera.viewfinder.position.add(
-        Vector2(
-          (_rng.nextDouble() * 2.0 - 1.0) * mag,
-          (_rng.nextDouble() * 2.0 - 1.0) * mag,
-        ),
-      );
+      camera.viewfinder.position = targetActor.position +
+          Vector2(
+            (_rng.nextDouble() * 2.0 - 1.0) * mag,
+            (_rng.nextDouble() * 2.0 - 1.0) * mag,
+          );
     }
   }
 }
