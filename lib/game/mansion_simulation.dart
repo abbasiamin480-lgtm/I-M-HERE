@@ -214,16 +214,16 @@ class MansionSimulation {
 
     remainingSeconds = max(0.0, remainingSeconds - dt);
 
-    if (gamePhase == NetworkProtocol.phaseRoam && remainingSeconds <= 0) {
+    if (gamePhase == NetworkProtocol.phaseRoam && remainingSeconds <= 1e-6) {
       gamePhase = NetworkProtocol.phaseFreeze;
       remainingSeconds = _freezeDuration;
     } else if (gamePhase == NetworkProtocol.phaseFreeze &&
-        remainingSeconds <= 0) {
+        remainingSeconds <= 1e-6) {
       _assignMonster();
       gamePhase = NetworkProtocol.phaseReveal;
       remainingSeconds = _revealDuration;
     } else if (gamePhase == NetworkProtocol.phaseReveal &&
-        remainingSeconds <= 0) {
+        remainingSeconds <= 1e-6) {
       gamePhase = NetworkProtocol.phaseHunt;
       remainingSeconds = _huntDuration;
     }

@@ -1205,24 +1205,29 @@ void main() {
         return tester.widget<Opacity>(opacityFinder.first).opacity;
       }
 
+      Future<void> pumpMillis(int totalMs) async {
+        final steps = (totalMs / 50).ceil();
+        for (var i = 0; i < steps; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
       // ── 1. SURVIVOR TIMELINE: Roam -> Freeze -> Reveal -> Hunt -> Caged -> Rescued -> Spectator ──
       final survController = NetworkController();
       addTearDown(survController.dispose);
 
-      await tester.runAsync(() async {
-        await survController.startOfflineBotMatch(
-          playerName: 'TimelineSurv',
-          colorValue: 0xFFFFD580,
-          botCount: 3,
-          difficulty: BotDifficulty.normal,
-          rolePreference: BotRolePreference.survivor,
-          navigate: false,
-          roamSeconds: 0.25,
-          freezeSeconds: 0.25,
-          revealSeconds: 0.25,
-          huntSeconds: 120.0,
-        );
-      });
+      await survController.startOfflineBotMatch(
+        playerName: 'TimelineSurv',
+        colorValue: 0xFFFFD580,
+        botCount: 3,
+        difficulty: BotDifficulty.normal,
+        rolePreference: BotRolePreference.survivor,
+        navigate: false,
+        roamSeconds: 0.25,
+        freezeSeconds: 0.25,
+        revealSeconds: 0.25,
+        huntSeconds: 120.0,
+      );
 
       await tester.pumpWidget(
         MaterialApp(
@@ -1265,8 +1270,7 @@ void main() {
       );
 
       // Phase: FREEZE (controls dimmed to 0.35, NOT removed!)
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
-      await tester.pump();
+      await pumpMillis(350);
       expect(survController.gamePhase, NetworkProtocol.phaseFreeze);
       assertInsideScreen(joystickFinder, 'Freeze Joystick');
       assertInsideScreen(find.text('SPRINT'), 'Freeze Sprint');
@@ -1275,8 +1279,7 @@ void main() {
       expect(slotOpacity('hud_right_controls_slot'), closeTo(0.35, 0.01));
 
       // Phase: REVEAL (Survivor unlocked immediately at 1.0!)
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
-      await tester.pump();
+      await pumpMillis(300);
       expect(survController.gamePhase, NetworkProtocol.phaseReveal);
       assertInsideScreen(joystickFinder, 'Reveal Survivor Joystick');
       assertInsideScreen(find.text('SPRINT'), 'Reveal Survivor Sprint');
@@ -1284,8 +1287,7 @@ void main() {
       expect(slotOpacity('hud_right_controls_slot'), 1.0);
 
       // Phase: HUNT (full 1.0 opacity & interactive)
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
-      await tester.pump();
+      await pumpMillis(300);
       expect(survController.gamePhase, NetworkProtocol.phaseHunt);
       assertInsideScreen(joystickFinder, 'Hunt Survivor Joystick');
       assertInsideScreen(find.text('SPRINT'), 'Hunt Survivor Sprint');
@@ -1342,26 +1344,24 @@ void main() {
         isTrue,
       );
 
-      await tester.runAsync(() => survController.leaveSession());
+      await survController.leaveSession();
 
       // ── 2. MONSTER TIMELINE: Roam -> Freeze -> Reveal (stunned 0.35) -> Hunt (1.0) ──
       final monController = NetworkController();
       addTearDown(monController.dispose);
 
-      await tester.runAsync(() async {
-        await monController.startOfflineBotMatch(
-          playerName: 'TimelineMonster',
-          colorValue: 0xFFFF3B30,
-          botCount: 3,
-          difficulty: BotDifficulty.normal,
-          rolePreference: BotRolePreference.monster,
-          navigate: false,
-          roamSeconds: 0.20,
-          freezeSeconds: 0.20,
-          revealSeconds: 0.25,
-          huntSeconds: 120.0,
-        );
-      });
+      await monController.startOfflineBotMatch(
+        playerName: 'TimelineMonster',
+        colorValue: 0xFFFF3B30,
+        botCount: 3,
+        difficulty: BotDifficulty.normal,
+        rolePreference: BotRolePreference.monster,
+        navigate: false,
+        roamSeconds: 0.20,
+        freezeSeconds: 0.20,
+        revealSeconds: 0.25,
+        huntSeconds: 120.0,
+      );
 
       await tester.pumpWidget(
         MaterialApp(
@@ -1374,9 +1374,8 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 40));
 
-      // Advance through Roam -> Freeze -> Reveal (Monster stunned)
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 480)));
-      await tester.pump();
+      // Advance deterministically through Roam (0.20s) -> Freeze (0.20s) -> Reveal (0.25s)
+      await pumpMillis(500);
       expect(monController.gamePhase, NetworkProtocol.phaseReveal);
       expect(monController.localPlayer?.isHunter, isTrue);
       assertInsideScreen(joystickFinder, 'Reveal Monster Joystick');
@@ -1387,8 +1386,7 @@ void main() {
       expect(slotOpacity('hud_right_controls_slot'), closeTo(0.35, 0.01));
 
       // Advance to Hunt -> Monster unlocked at full 1.0 opacity!
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
-      await tester.pump();
+      await pumpMillis(350);
       expect(monController.gamePhase, NetworkProtocol.phaseHunt);
       assertInsideScreen(joystickFinder, 'Hunt Monster Joystick');
       assertInsideScreen(find.text('BLOOD SENSE'), 'Hunt Monster Blood Sense');
@@ -1397,7 +1395,7 @@ void main() {
       expect(slotOpacity('hud_joystick_slot'), 1.0);
       expect(slotOpacity('hud_right_controls_slot'), 1.0);
 
-      await tester.runAsync(() => monController.leaveSession());
+      await monController.leaveSession();
     },
   );
 }
