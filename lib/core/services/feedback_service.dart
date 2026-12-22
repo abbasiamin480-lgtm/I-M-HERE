@@ -1,80 +1,53 @@
 import 'dart:io';
 
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:vibration/vibration.dart';
+
+import 'audio_manager.dart';
 
 class FeedbackService {
   FeedbackService._();
 
   static final FeedbackService instance = FeedbackService._();
 
-  AudioPlayer? _sfxPlayer;
-  AudioPlayer? _ambientPlayer;
-  AudioPlayer? _dronePlayer;
-
   bool get _isTestEnv =>
       !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
 
-  AudioPlayer _getSfxPlayer() => _sfxPlayer ??= AudioPlayer();
-  AudioPlayer _getAmbientPlayer() => _ambientPlayer ??= AudioPlayer();
-  AudioPlayer _getDronePlayer() => _dronePlayer ??= AudioPlayer();
+  Future<void> playClick() => AudioManager.instance.playClick();
 
-  Future<void> _playAsset(
-    AudioPlayer Function() getPlayer,
-    String asset,
-    double vol,
-  ) async {
-    if (_isTestEnv) return;
-    try {
-      final player = getPlayer();
-      await player.stop();
-      await player.play(AssetSource(asset), volume: vol);
-    } catch (e) {
-      debugPrint('Audio ($asset) skipped: $e');
-    }
-  }
+  Future<void> playDoorSlam() => AudioManager.instance.playDoorSlam();
 
-  Future<void> playClick() =>
-      _playAsset(_getSfxPlayer, 'audio/click.wav', 0.65);
+  Future<void> playClosetCreak() => AudioManager.instance.playClosetCreak();
 
-  Future<void> playHeartbeat() =>
-      _playAsset(_getAmbientPlayer, 'audio/heartbeat.wav', 0.72);
+  Future<void> playHeartbeat({double intensity = 1.0}) =>
+      AudioManager.instance.playHeartbeat(intensity: intensity);
 
-  Future<void> playMonsterRoar() =>
-      _playAsset(_getAmbientPlayer, 'audio/monster_roar.wav', 0.85);
+  Future<void> playMonsterRoar() => AudioManager.instance.playMonsterRoar();
 
-  Future<void> playCageAlarm() =>
-      _playAsset(_getSfxPlayer, 'audio/cage_alarm.wav', 0.75);
+  Future<void> playFreezeSting() => AudioManager.instance.playFreezeSting();
 
-  Future<void> playFuseSpark() =>
-      _playAsset(_getSfxPlayer, 'audio/fuse_spark.wav', 0.75);
+  Future<void> playCatchSting() => AudioManager.instance.playCatchSting();
 
-  Future<void> playVictorySting() =>
-      _playAsset(_getAmbientPlayer, 'audio/victory_sting.wav', 0.8);
+  Future<void> playCageAlarm() => AudioManager.instance.playCageAlarm();
 
-  Future<void> playDefeatSting() =>
-      _playAsset(_getAmbientPlayer, 'audio/defeat_sting.wav', 0.8);
+  Future<void> playFuseSpark() => AudioManager.instance.playFuseSpark();
 
-  Future<void> playSting() => playDefeatSting();
+  Future<void> playVictorySting() => AudioManager.instance.playVictorySting();
 
-  Future<void> startLobbyDrone() async {
-    if (_isTestEnv) return;
-    try {
-      final player = _getDronePlayer();
-      await player.setReleaseMode(ReleaseMode.loop);
-      await player.play(AssetSource('audio/lobby_drone.wav'), volume: 0.35);
-    } catch (e) {
-      debugPrint('Lobby drone skipped: $e');
-    }
-  }
+  Future<void> playDefeatSting() => AudioManager.instance.playDefeatSting();
 
-  Future<void> stopLobbyDrone() async {
-    if (_isTestEnv) return;
-    try {
-      await _dronePlayer?.stop();
-    } catch (_) {}
-  }
+  Future<void> playSting() => AudioManager.instance.playDefeatSting();
+
+  Future<void> updateMonsterProximity(double closeness) =>
+      AudioManager.instance.updateMonsterProximity(closeness);
+
+  Future<void> stopMonsterProximity() =>
+      AudioManager.instance.stopMonsterProximity();
+
+  /// Continuous `bgm_im_here.mp3` now runs seamlessly across menus and gameplay.
+  Future<void> startLobbyDrone() => AudioManager.instance.startBgm();
+
+  Future<void> stopLobbyDrone() async {}
 
   Future<void> vibrateShort() async {
     if (_isTestEnv) return;

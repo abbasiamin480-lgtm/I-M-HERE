@@ -14,6 +14,7 @@ import '../models/player_info.dart';
 import '../network/network_controller.dart';
 import '../network/network_protocol.dart';
 import '../widgets/horror_widgets.dart';
+import '../widgets/settings_modal.dart';
 
 class GameScreen extends StatefulWidget {
   const GameScreen({
@@ -46,8 +47,13 @@ class _GameScreenState extends State<GameScreen>
   String _lastObservedPhase = '';
   bool _wasAlive = true;
   bool _wasCaged = false;
+  bool _wasHiding = false;
   int _lastRepairedCount = 0;
+  int _lastCagedCount = 0;
+  int _lastClosedDoorCount = 0;
   bool _showYouDiedOverlay = false;
+  bool _showPauseMenu = false;
+  DateTime _lastHeartbeatAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   Timer? _inputTimer;
   Timer? _proximityTimer;
@@ -65,7 +71,11 @@ class _GameScreenState extends State<GameScreen>
     _lastObservedPhase = widget.controller.gamePhase;
     _wasAlive = widget.controller.localPlayer?.isAlive ?? true;
     _wasCaged = widget.controller.localPlayer?.isCaged ?? false;
+    _wasHiding = widget.controller.localPlayer?.isHiding ?? false;
     _lastRepairedCount = widget.controller.repairedFuseCount;
+    _lastCagedCount = widget.controller.cagedTeammates.length;
+    _lastClosedDoorCount =
+        widget.controller.slamDoors.where((d) => d.isClosed).length;
     widget.controller.addListener(_onNetworkStateChanged);
 
     _inputTimer = Timer.periodic(
@@ -73,7 +83,7 @@ class _GameScreenState extends State<GameScreen>
       (_) => _dispatchInput(),
     );
     _proximityTimer = Timer.periodic(
-      const Duration(milliseconds: 900),
+      const Duration(milliseconds: 220),
       (_) => _checkProximityHeartbeat(),
     );
   }
@@ -81,6 +91,7 @@ class _GameScreenState extends State<GameScreen>
   @override
   void dispose() {
     widget.controller.removeListener(_onNetworkStateChanged);
+    FeedbackService.instance.stopMonsterProximity();
     _inputTimer?.cancel();
     _proximityTimer?.cancel();
     _youDiedTimer?.cancel();
@@ -90,9 +101,16 @@ class _GameScreenState extends State<GameScreen>
   }
 
   void _checkProximityHeartbeat() {
-    if (widget.controller.gamePhase != NetworkProtocol.phaseHunt) return;
+    if (widget.controller.gamePhase != NetworkProtocol.phaseHunt ||
+        _showPauseMenu) {
+      FeedbackService.instance.updateMonsterProximity(0.0);
+      return;
+    }
     final local = widget.controller.localPlayer;
-    if (local == null || local.isHunter || !local.isAlive) return;
+    if (local == null || local.isHunter || !local.isAlive) {
+      FeedbackService.instance.updateMonsterProximity(0.0);
+      return;
+    }
 
     PlayerInfo? monster;
     for (final p in widget.controller.players) {
@@ -101,16 +119,32 @@ class _GameScreenState extends State<GameScreen>
         break;
       }
     }
-    if (monster == null) return;
+    if (monster == null) {
+      FeedbackService.instance.updateMonsterProximity(0.0);
+      return;
+    }
 
     final dx = monster.x - local.x;
     final dy = monster.y - local.y;
-    final distSq = dx * dx + dy * dy;
-    if (distSq <=
-        MansionLayout.proximityHeartbeatRange *
-            MansionLayout.proximityHeartbeatRange) {
-      FeedbackService.instance.vibrateProximityPulse();
-      FeedbackService.instance.playHeartbeat();
+    final dist = sqrt(dx * dx + dy * dy);
+
+    // Dynamic monster heavy breathing/growl scales smoothly up to 480px.
+    const breathRange = 480.0;
+    final breathCloseness = (1.0 - (dist / breathRange)).clamp(0.0, 1.0);
+    FeedbackService.instance.updateMonsterProximity(breathCloseness);
+
+    // Accelerating heartbeat when Monster is within heartbeat range (360px).
+    if (dist <= MansionLayout.proximityHeartbeatRange) {
+      final closeness =
+          (1.0 - (dist / MansionLayout.proximityHeartbeatRange))
+              .clamp(0.0, 1.0);
+      final intervalMs = (950 - (610 * closeness)).round(); // 950ms -> 340ms
+      final now = DateTime.now();
+      if (now.difference(_lastHeartbeatAt).inMilliseconds >= intervalMs) {
+        _lastHeartbeatAt = now;
+        FeedbackService.instance.vibrateProximityPulse();
+        FeedbackService.instance.playHeartbeat(intensity: closeness);
+      }
     }
   }
 
@@ -119,7 +153,11 @@ class _GameScreenState extends State<GameScreen>
     final local = widget.controller.localPlayer;
     final isAliveNow = local?.isAlive ?? true;
     final isCagedNow = local?.isCaged ?? false;
+    final isHidingNow = local?.isHiding ?? false;
     final repairedNow = widget.controller.repairedFuseCount;
+    final cagedCountNow = widget.controller.cagedTeammates.length;
+    final closedDoorsNow =
+        widget.controller.slamDoors.where((d) => d.isClosed).length;
 
     if (repairedNow > _lastRepairedCount) {
       FeedbackService.instance.playFuseSpark();
@@ -127,7 +165,26 @@ class _GameScreenState extends State<GameScreen>
     }
     _lastRepairedCount = repairedNow;
 
+    if (closedDoorsNow != _lastClosedDoorCount) {
+      FeedbackService.instance.playDoorSlam();
+    }
+    _lastClosedDoorCount = closedDoorsNow;
+
+    if (isHidingNow != _wasHiding && isAliveNow && !isCagedNow) {
+      FeedbackService.instance.playClosetCreak();
+    }
+    _wasHiding = isHidingNow;
+
+    if (cagedCountNow > _lastCagedCount &&
+        phase == NetworkProtocol.phaseHunt) {
+      _game.triggerCameraShake(intensity: 17.0, duration: 0.48);
+      FeedbackService.instance.playCatchSting();
+    }
+    _lastCagedCount = cagedCountNow;
+
     if (!_wasCaged && isCagedNow) {
+      _game.triggerCameraShake(intensity: 19.0, duration: 0.52);
+      FeedbackService.instance.playCatchSting();
       FeedbackService.instance.playCageAlarm();
       FeedbackService.instance.vibrateWarning();
       _sprintHeld = false;
@@ -147,12 +204,15 @@ class _GameScreenState extends State<GameScreen>
         _joyDx = 0;
         _joyDy = 0;
       } else if (phase == NetworkProtocol.phaseReveal) {
-        FeedbackService.instance.playMonsterRoar();
+        // 5s Freeze ended & Monster transformed: horror sting + camera shake!
+        _game.triggerCameraShake(intensity: 16.0, duration: 0.55);
+        FeedbackService.instance.playFreezeSting();
         FeedbackService.instance.vibrateWarning();
       } else if (phase == NetworkProtocol.phaseHunt) {
-        FeedbackService.instance.playHeartbeat();
+        FeedbackService.instance.playMonsterRoar();
         FeedbackService.instance.vibrateShort();
       } else if (phase == NetworkProtocol.phaseEnded) {
+        FeedbackService.instance.stopMonsterProximity();
         if (widget.controller.winner.contains('SURVIVORS')) {
           FeedbackService.instance.playVictorySting();
         } else {
@@ -163,6 +223,9 @@ class _GameScreenState extends State<GameScreen>
       if (phase == NetworkProtocol.phaseRoam) {
         _wasAlive = true;
         _wasCaged = false;
+        _wasHiding = false;
+        _lastCagedCount = 0;
+        _lastClosedDoorCount = 0;
         _showYouDiedOverlay = false;
       }
     }
@@ -175,6 +238,7 @@ class _GameScreenState extends State<GameScreen>
       _sprintHeld = false;
       _rescueHeld = false;
       _repairHeld = false;
+      _game.triggerCameraShake(intensity: 20.0, duration: 0.55);
       FeedbackService.instance.playDefeatSting();
       FeedbackService.instance.vibrateWarning();
       if (mounted) {
@@ -191,7 +255,24 @@ class _GameScreenState extends State<GameScreen>
     }
   }
 
+  void _togglePauseMenu() {
+    FeedbackService.instance.playClick();
+    final nextPaused = !_showPauseMenu;
+    setState(() => _showPauseMenu = nextPaused);
+    if (widget.controller.isOfflineMode) {
+      widget.controller.setOfflinePaused(nextPaused);
+    }
+  }
+
+  Future<void> _leaveMatch() async {
+    FeedbackService.instance.stopMonsterProximity();
+    await widget.controller.leaveSession();
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
   void _dispatchInput() {
+    if (_showPauseMenu) return;
     final phase = widget.controller.gamePhase;
     final local = widget.controller.localPlayer;
     final isDeadOrCaged =
@@ -399,14 +480,43 @@ class _GameScreenState extends State<GameScreen>
                                         : HorrorColors.slateBorder,
                                     textColor: HorrorColors.boneWhite,
                                   ),
-                                  _HudPill(
-                                    label: _phaseTimerLabel(
-                                      phase,
-                                      remaining,
-                                      freeSurvivors,
-                                    ),
-                                    borderColor: HorrorColors.bloodCrimson,
-                                    textColor: HorrorColors.boneWhite,
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _HudPill(
+                                        label: _phaseTimerLabel(
+                                          phase,
+                                          remaining,
+                                          freeSurvivors,
+                                        ),
+                                        borderColor: HorrorColors.bloodCrimson,
+                                        textColor: HorrorColors.boneWhite,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(8),
+                                        onTap: _togglePauseMenu,
+                                        child: Container(
+                                          padding: const EdgeInsets.all(6),
+                                          decoration: BoxDecoration(
+                                            color: HorrorColors.pitchBlack
+                                                .withValues(alpha: 0.84),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            border: Border.all(
+                                              color:
+                                                  HorrorColors.flashlightAmber,
+                                              width: 1.4,
+                                            ),
+                                          ),
+                                          child: const Icon(
+                                            Icons.settings,
+                                            size: 18,
+                                            color: HorrorColors.flashlightAmber,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -510,6 +620,9 @@ class _GameScreenState extends State<GameScreen>
                                 repairedFuses: repairedFuses,
                                 aliveSurvivors: aliveSurvivors,
                               ),
+                            if (_showPauseMenu &&
+                                phase != NetworkProtocol.phaseEnded)
+                              _buildPauseOverlay(),
                           ],
                         ),
                       ),
@@ -565,7 +678,32 @@ class _GameScreenState extends State<GameScreen>
               ),
             ),
             const SizedBox(height: 16),
-            if (widget.controller.isHost)
+            if (widget.controller.isOfflineMode)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  HorrorButton(
+                    label: 'PLAY AGAIN',
+                    icon: Icons.replay,
+                    primaryColor: HorrorColors.bloodCrimson,
+                    accentColor: HorrorColors.glowingEmber,
+                    onPressed: () {
+                      FeedbackService.instance.playClick();
+                      widget.controller.playAgainOffline();
+                    },
+                  ),
+                  const SizedBox(width: 12),
+                  HorrorButton(
+                    label: 'EXIT TO MENU',
+                    icon: Icons.exit_to_app,
+                    primaryColor: HorrorColors.darkSlate,
+                    accentColor: HorrorColors.flashlightAmber,
+                    textColor: HorrorColors.flashlightAmber,
+                    onPressed: _leaveMatch,
+                  ),
+                ],
+              )
+            else if (widget.controller.isHost)
               HorrorButton(
                 label: 'PLAY AGAIN',
                 icon: Icons.replay,
@@ -585,6 +723,67 @@ class _GameScreenState extends State<GameScreen>
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPauseOverlay() {
+    return Positioned.fill(
+      child: Container(
+        color: HorrorColors.pitchBlack.withValues(alpha: 0.78),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 380),
+            child: HorrorPanel(
+              borderColor: HorrorColors.bloodCrimson.withValues(alpha: 0.9),
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    widget.controller.isOfflineMode
+                        ? 'GAME PAUSED'
+                        : 'MATCH MENU',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontFamily: HorrorPalette.displayFont,
+                      fontSize: 34,
+                      letterSpacing: 2.2,
+                      color: HorrorColors.glowingEmber,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  HorrorButton(
+                    label: 'RESUME',
+                    icon: Icons.play_arrow,
+                    primaryColor: HorrorColors.bloodCrimson,
+                    accentColor: HorrorColors.glowingEmber,
+                    onPressed: _togglePauseMenu,
+                  ),
+                  const SizedBox(height: 10),
+                  HorrorButton(
+                    label: 'AUDIO SETTINGS',
+                    icon: Icons.volume_up,
+                    primaryColor: HorrorColors.darkSlate,
+                    accentColor: HorrorColors.flashlightAmber,
+                    textColor: HorrorColors.flashlightAmber,
+                    onPressed: () => showAudioSettingsModal(context),
+                  ),
+                  const SizedBox(height: 10),
+                  HorrorButton(
+                    label: 'LEAVE MATCH',
+                    icon: Icons.exit_to_app,
+                    primaryColor: HorrorColors.pitchBlack,
+                    accentColor: HorrorColors.slateBorder,
+                    textColor: HorrorColors.boneWhite,
+                    onPressed: _leaveMatch,
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

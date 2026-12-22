@@ -7,6 +7,7 @@ import '../network/network_controller.dart';
 import '../network/network_protocol.dart';
 import '../widgets/creepy_background.dart';
 import '../widgets/horror_widgets.dart';
+import '../widgets/settings_modal.dart';
 
 class LobbyScreen extends StatefulWidget {
   const LobbyScreen({
@@ -133,7 +134,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
         const SizedBox(width: 14),
         const Expanded(
           child: Text(
-            'THE GATHERING LOBBY',
+            "I'm here  •  LOBBY",
             style: TextStyle(
               fontFamily: HorrorPalette.displayFont,
               fontSize: 30,
@@ -142,6 +143,15 @@ class _LobbyScreenState extends State<LobbyScreen> {
             ),
           ),
         ),
+        IconButton(
+          tooltip: 'Settings',
+          onPressed: () => showAudioSettingsModal(context),
+          icon: const Icon(
+            Icons.settings,
+            color: HorrorColors.flashlightAmber,
+          ),
+        ),
+        const SizedBox(width: 6),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(

@@ -35,11 +35,14 @@ jobs:
       - name: Run unit and widget tests
         run: flutter test
 
+      - name: Generate Android launcher icons
+        run: dart run flutter_launcher_icons
+
       - name: Build release APK
         run: flutter build apk --release
 
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: lights-out-the-hunt-apk
+          name: im-here-apk
           path: build/app/outputs/flutter-apk/app-release.apk

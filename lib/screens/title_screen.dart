@@ -7,6 +7,7 @@ import '../widgets/creepy_background.dart';
 import '../widgets/horror_widgets.dart';
 import 'join_screen.dart';
 import 'lobby_screen.dart';
+import '../widgets/settings_modal.dart';
 
 class TitleScreen extends StatefulWidget {
   const TitleScreen({
@@ -133,15 +134,41 @@ class _TitleScreenState extends State<TitleScreen>
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const SizedBox(height: 6),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            if (Navigator.of(context).canPop())
+              HorrorButton(
+                label: 'BACK',
+                icon: Icons.arrow_back,
+                compact: true,
+                primaryColor: HorrorColors.darkSlate,
+                accentColor: HorrorColors.slateBorder,
+                onPressed: () => Navigator.of(context).pop(),
+              )
+            else
+              const SizedBox.shrink(),
+            IconButton(
+              tooltip: 'Settings',
+              onPressed: () => showAudioSettingsModal(context),
+              icon: const Icon(
+                Icons.settings,
+                color: HorrorColors.flashlightAmber,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         AnimatedBuilder(
           animation: _pulseController,
           builder: (context, _) {
             final glow = 8.0 + 10.0 * _pulseController.value;
             return Text(
-              'LIGHTS OUT: THE HUNT',
+              "I'm here",
               style: TextStyle(
                 fontFamily: HorrorPalette.displayFont,
-                fontSize: 44,
+                fontSize: 48,
                 height: 1.0,
                 letterSpacing: 2.5,
                 color: HorrorColors.glowingEmber,

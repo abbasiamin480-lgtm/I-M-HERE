@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../core/theme/horror_theme.dart';
+import '../game/bot_ai_controller.dart';
 import '../game/mansion_layout.dart';
+import '../game/mansion_simulation.dart';
 import '../models/discovered_room.dart';
 import '../models/map_objects.dart';
 import '../models/player_info.dart';
@@ -73,6 +77,14 @@ class NetworkController extends ChangeNotifier {
     );
   }
 
+  static const List<String> _botNames = [
+    'Evelyn',
+    'Marcus',
+    'Clara',
+    'Julian',
+    'Hector',
+  ];
+
   bool _disposed = false;
 
   void _notifySafe() {
@@ -83,6 +95,18 @@ class NetworkController extends ChangeNotifier {
 
   late final HostServer _hostServer;
   late final GameClient _gameClient;
+
+  // Offline vs Bots state
+  bool _isOfflineMode = false;
+  bool _isOfflinePaused = false;
+  MansionSimulation? _offlineSim;
+  BotAiController? _botAi;
+  Timer? _offlineLoopTimer;
+  String _offlineHumanId = 'local_human';
+  final Set<String> _offlineBotIds = {};
+  int _offlineBotCount = 4;
+  BotDifficulty _offlineDifficulty = BotDifficulty.normal;
+  BotRolePreference _offlineRolePreference = BotRolePreference.random;
 
   VoidCallback? onNavigateToLobby;
   VoidCallback? onNavigateToGame;
@@ -97,15 +121,23 @@ class NetworkController extends ChangeNotifier {
 
   SessionStatus get status => _status;
   bool get isHost => _isHost;
+  bool get isOfflineMode => _isOfflineMode;
+  bool get isOfflinePaused => _isOfflinePaused;
+  int get offlineBotCount => _offlineBotCount;
+  BotDifficulty get offlineDifficulty => _offlineDifficulty;
+  BotRolePreference get offlineRolePreference => _offlineRolePreference;
   String get localPlayerName => _localPlayerName;
   int get localColorValue => _localColorValue;
   String? get errorMessage => _errorMessage;
 
-  String get localPlayerId =>
-      _isHost ? _hostServer.hostPlayerId : _gameClient.playerId;
+  String get localPlayerId {
+    if (_isOfflineMode) return _offlineHumanId;
+    return _isHost ? _hostServer.hostPlayerId : _gameClient.playerId;
+  }
 
-  String get hostIp =>
-      _isHost ? _hostServer.primaryIp : _gameClient.connectedHostIp;
+  String get hostIp => _isOfflineMode
+      ? 'OFFLINE'
+      : (_isHost ? _hostServer.primaryIp : _gameClient.connectedHostIp);
 
   int get hostPort =>
       _isHost ? _hostServer.boundPort : NetworkProtocol.webSocketPort;
@@ -115,17 +147,25 @@ class NetworkController extends ChangeNotifier {
 
   List<DiscoveredRoom> get discoveredRooms => _gameClient.rooms;
 
-  List<PlayerInfo> get players =>
-      _isHost ? _hostServer.players : _gameClient.players;
+  List<PlayerInfo> get players {
+    if (_isOfflineMode) return _offlineSim?.playerList ?? const [];
+    return _isHost ? _hostServer.players : _gameClient.players;
+  }
 
-  List<FuseBoxState> get fuseBoxes =>
-      _isHost ? _hostServer.fuseBoxes : _gameClient.fuseBoxes;
+  List<FuseBoxState> get fuseBoxes {
+    if (_isOfflineMode) return _offlineSim?.fuseBoxes ?? const [];
+    return _isHost ? _hostServer.fuseBoxes : _gameClient.fuseBoxes;
+  }
 
-  List<ClosetState> get closets =>
-      _isHost ? _hostServer.closets : _gameClient.closets;
+  List<ClosetState> get closets {
+    if (_isOfflineMode) return _offlineSim?.closets ?? const [];
+    return _isHost ? _hostServer.closets : _gameClient.closets;
+  }
 
-  List<SlamDoorState> get slamDoors =>
-      _isHost ? _hostServer.slamDoors : _gameClient.slamDoors;
+  List<SlamDoorState> get slamDoors {
+    if (_isOfflineMode) return _offlineSim?.slamDoors ?? const [];
+    return _isHost ? _hostServer.slamDoors : _gameClient.slamDoors;
+  }
 
   int get repairedFuseCount =>
       fuseBoxes.where((b) => b.isRepaired).length;
@@ -133,13 +173,27 @@ class NetworkController extends ChangeNotifier {
   bool get canStartGame =>
       _isHost && players.length >= NetworkProtocol.minPlayersToStart;
 
-  double get remainingSeconds =>
-      _isHost ? _hostServer.remainingSeconds : _gameClient.remainingSeconds;
+  double get remainingSeconds {
+    if (_isOfflineMode) {
+      return _offlineSim?.remainingSeconds ??
+          NetworkProtocol.roamDurationSeconds;
+    }
+    return _isHost
+        ? _hostServer.remainingSeconds
+        : _gameClient.remainingSeconds;
+  }
 
-  String get gamePhase =>
-      _isHost ? _hostServer.gamePhase : _gameClient.gamePhase;
+  String get gamePhase {
+    if (_isOfflineMode) {
+      return _offlineSim?.gamePhase ?? NetworkProtocol.phaseLobby;
+    }
+    return _isHost ? _hostServer.gamePhase : _gameClient.gamePhase;
+  }
 
-  String get winner => _isHost ? _hostServer.winner : _gameClient.winner;
+  String get winner {
+    if (_isOfflineMode) return _offlineSim?.winner ?? '';
+    return _isHost ? _hostServer.winner : _gameClient.winner;
+  }
 
   String? _spectatedPlayerId;
 
@@ -308,11 +362,129 @@ class NetworkController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> startOfflineBotMatch({
+    required String playerName,
+    required int colorValue,
+    required int botCount,
+    required BotDifficulty difficulty,
+    required BotRolePreference rolePreference,
+    bool navigate = true,
+    double? roamSeconds,
+    double? freezeSeconds,
+    double? revealSeconds,
+    double? huntSeconds,
+  }) async {
+    await leaveSession();
+    updateProfile(name: playerName, colorValue: colorValue);
+
+    _isOfflineMode = true;
+    _isOfflinePaused = false;
+    _isHost = true;
+    _offlineBotCount = botCount.clamp(3, 5);
+    _offlineDifficulty = difficulty;
+    _offlineRolePreference = rolePreference;
+    _spectatedPlayerId = null;
+
+    final sim = MansionSimulation();
+    _offlineSim = sim;
+    _botAi = BotAiController(difficulty: difficulty);
+    _offlineHumanId = 'local_human';
+    _offlineBotIds.clear();
+
+    sim.players[_offlineHumanId] = PlayerInfo(
+      id: _offlineHumanId,
+      name: _localPlayerName,
+      colorValue: _localColorValue,
+      isHost: true,
+    );
+    sim.inputs[_offlineHumanId] = PlayerInputState();
+
+    final botPalette = HorrorPalette.characterColors
+        .where((c) => c.colorValue != _localColorValue)
+        .toList();
+    for (var i = 0; i < _offlineBotCount; i++) {
+      final botId = 'bot_${i + 1}';
+      _offlineBotIds.add(botId);
+      final color = botPalette[i % botPalette.length].colorValue;
+      sim.players[botId] = PlayerInfo(
+        id: botId,
+        name: '${_botNames[i % _botNames.length]} [BOT]',
+        colorValue: color,
+        isHost: false,
+      );
+      sim.inputs[botId] = PlayerInputState();
+    }
+
+    String? forcedMonsterId;
+    Set<String>? excludedMonsterIds;
+    if (rolePreference == BotRolePreference.monster) {
+      forcedMonsterId = _offlineHumanId;
+    } else if (rolePreference == BotRolePreference.survivor) {
+      excludedMonsterIds = {_offlineHumanId};
+    }
+
+    sim.startMatch(
+      roamSeconds: roamSeconds,
+      freezeSeconds: freezeSeconds,
+      revealSeconds: revealSeconds,
+      huntSeconds: huntSeconds,
+      forcedMonsterId: forcedMonsterId,
+      excludedMonsterIds: excludedMonsterIds,
+    );
+
+    _status = SessionStatus.inGame;
+    _offlineLoopTimer?.cancel();
+    _offlineLoopTimer = Timer.periodic(
+      const Duration(milliseconds: 50),
+      (_) => _tickOfflineMatch(0.05),
+    );
+
+    if (navigate) {
+      onNavigateToGame?.call();
+    }
+    _notifySafe();
+  }
+
+  Future<void> playAgainOffline() async {
+    await startOfflineBotMatch(
+      playerName: _localPlayerName,
+      colorValue: _localColorValue,
+      botCount: _offlineBotCount,
+      difficulty: _offlineDifficulty,
+      rolePreference: _offlineRolePreference,
+      navigate: false,
+    );
+  }
+
+  void setOfflinePaused(bool paused) {
+    if (!_isOfflineMode) return;
+    _isOfflinePaused = paused;
+    _notifySafe();
+  }
+
+  void _tickOfflineMatch(double dt) {
+    final sim = _offlineSim;
+    if (!_isOfflineMode ||
+        sim == null ||
+        !sim.inGame ||
+        _isOfflinePaused ||
+        sim.gamePhase == NetworkProtocol.phaseEnded) {
+      return;
+    }
+    _botAi?.updateBots(sim, _offlineBotIds, dt);
+    sim.tick(dt);
+    if (sim.gamePhase == NetworkProtocol.phaseEnded) {
+      _offlineLoopTimer?.cancel();
+    }
+    _notifySafe();
+  }
+
   Future<bool> hostGame({
     required String playerName,
     required int colorValue,
     int port = NetworkProtocol.webSocketPort,
   }) async {
+    await _stopOfflineMode();
     updateProfile(name: playerName, colorValue: colorValue);
     _errorMessage = null;
     _isHost = true;
@@ -338,7 +510,7 @@ class NetworkController extends ChangeNotifier {
   }
 
   Future<void> refreshHostIp() async {
-    if (_isHost) {
+    if (_isHost && !_isOfflineMode) {
       await _hostServer.refreshNetworkAddresses();
     }
   }
@@ -358,6 +530,7 @@ class NetworkController extends ChangeNotifier {
     required int colorValue,
     int port = NetworkProtocol.webSocketPort,
   }) async {
+    await _stopOfflineMode();
     updateProfile(name: playerName, colorValue: colorValue);
     _isHost = false;
     _errorMessage = null;
@@ -383,7 +556,7 @@ class NetworkController extends ChangeNotifier {
     double? fuseRepairSeconds,
     double? doorSmashSeconds,
   }) {
-    if (!_isHost) return false;
+    if (!_isHost || _isOfflineMode) return false;
     _spectatedPlayerId = null;
     return _hostServer.startGame(
       roamSeconds: roamSeconds,
@@ -410,6 +583,24 @@ class NetworkController extends ChangeNotifier {
     bool lungeTriggered = false,
     bool bloodSenseTriggered = false,
   }) {
+    if (_isOfflineMode) {
+      if (_isOfflinePaused) return;
+      _offlineSim?.updateInput(
+        _offlineHumanId,
+        dx: dx,
+        dy: dy,
+        angle: angle,
+        flashlightOn: flashlightOn,
+        isSprinting: isSprinting,
+        isRescuing: isRescuing,
+        isRepairing: isRepairing,
+        interactTriggered: interactTriggered,
+        lungeTriggered: lungeTriggered,
+        bloodSenseTriggered: bloodSenseTriggered,
+      );
+      return;
+    }
+
     if (_isHost) {
       _hostServer.updateHostInput(
         dx: dx,
@@ -440,12 +631,27 @@ class NetworkController extends ChangeNotifier {
   }
 
   void returnToLobby() {
+    if (_isOfflineMode) {
+      playAgainOffline();
+      return;
+    }
     if (_isHost) {
       _hostServer.returnToLobby();
     }
   }
 
+  Future<void> _stopOfflineMode() async {
+    _offlineLoopTimer?.cancel();
+    _offlineLoopTimer = null;
+    _isOfflineMode = false;
+    _isOfflinePaused = false;
+    _offlineSim = null;
+    _botAi = null;
+    _offlineBotIds.clear();
+  }
+
   Future<void> leaveSession() async {
+    await _stopOfflineMode();
     if (_isHost) {
       await _hostServer.stop();
     } else {
@@ -455,12 +661,13 @@ class NetworkController extends ChangeNotifier {
     _isHost = false;
     _status = SessionStatus.idle;
     _errorMessage = null;
-    notifyListeners();
+    _notifySafe();
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _offlineLoopTimer?.cancel();
     _hostServer.stop();
     _gameClient.stopDiscovery();
     _gameClient.disconnect(silent: true);

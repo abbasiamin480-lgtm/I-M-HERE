@@ -1,8 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lights_out_the_hunt/core/services/audio_manager.dart';
 import 'package:lights_out_the_hunt/core/theme/horror_theme.dart';
+import 'package:lights_out_the_hunt/game/bot_ai_controller.dart';
 import 'package:lights_out_the_hunt/game/mansion_layout.dart';
+import 'package:lights_out_the_hunt/game/mansion_pathfinder.dart';
 import 'package:lights_out_the_hunt/main.dart';
 import 'package:lights_out_the_hunt/network/game_client.dart';
 import 'package:lights_out_the_hunt/network/host_server.dart';
@@ -11,6 +14,7 @@ import 'package:lights_out_the_hunt/network/network_protocol.dart';
 import 'package:lights_out_the_hunt/screens/game_screen.dart';
 import 'package:lights_out_the_hunt/screens/join_screen.dart';
 import 'package:lights_out_the_hunt/screens/lobby_screen.dart';
+import 'package:lights_out_the_hunt/screens/title_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -36,20 +40,95 @@ void main() {
     expect(doorway.dy, closeTo(300, 0.01));
   });
 
-  testWidgets('Title screen renders horror title and main actions', (
+  testWidgets('Local Multiplayer screen renders I\'m here title and main actions', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
 
-    await tester.pumpWidget(const LightsOutApp());
+    final controller = NetworkController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: HorrorPalette.buildTheme(),
+        home: TitleScreen(controller: controller),
+      ),
+    );
     await tester.pump();
 
-    expect(find.text('LIGHTS OUT: THE HUNT'), findsOneWidget);
+    expect(find.text("I'm here"), findsOneWidget);
     expect(find.text('HOST GAME'), findsOneWidget);
     expect(find.text('JOIN GAME'), findsOneWidget);
     expect(find.text('SURVIVOR CALLSIGN'), findsOneWidget);
+  });
+
+  testWidgets('Splash -> Start -> HowToPlay/Settings -> Mode Selection -> Bot Setup', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(const LightsOutApp(skipSplashDelay: true));
+    await tester.pump();
+
+    // Screen 1: Splash Screen
+    expect(find.text("I'm here"), findsOneWidget);
+    expect(find.text('LOCKING THE DOORS...'), findsOneWidget);
+
+    // Advance past short splash animation -> transitions to Start Screen
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    // Screen 2: Start Screen
+    expect(find.text("I'm here"), findsOneWidget);
+    expect(find.text('START'), findsOneWidget);
+    expect(find.text('HOW TO PLAY'), findsOneWidget);
+
+    // Open How To Play 3-card dialog
+    await tester.tap(find.text('HOW TO PLAY'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('SPREAD OUT & 5s FREEZE'), findsOneWidget);
+    expect(find.text('REPAIR 4 FUSES TO ESCAPE'), findsOneWidget);
+    expect(find.text('RESCUE CAGED TEAMMATES'), findsOneWidget);
+    await tester.tap(find.text('GOT IT'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Open Settings Modal and verify Music & SFX controls
+    await tester.tap(find.byTooltip('SETTINGS'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('AUDIO SETTINGS'), findsOneWidget);
+    expect(find.text("MUSIC (I'm here)"), findsOneWidget);
+    expect(find.text('SOUND EFFECTS (SFX)'), findsOneWidget);
+    await AudioManager.instance.toggleBgmMute();
+    expect(AudioManager.instance.bgmMuted, isTrue);
+    await AudioManager.instance.toggleBgmMute();
+    expect(AudioManager.instance.bgmMuted, isFalse);
+    await tester.tap(find.text('DONE'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Tap START -> Screen 3: Mode Selection
+    await tester.tap(find.text('START'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('OFFLINE VS BOTS'), findsOneWidget);
+    expect(find.text('LOCAL MULTIPLAYER'), findsOneWidget);
+
+    // Open Bot Match Setup
+    await tester.tap(find.text('OFFLINE VS BOTS'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('BOT COUNT (3–5)'), findsOneWidget);
+    expect(find.text('DIFFICULTY'), findsOneWidget);
+    expect(find.text('ROLE PREFERENCE'), findsOneWidget);
+    expect(find.text('START HUNT'), findsOneWidget);
   });
 
   testWidgets('Join screen shows auto-discovered rooms and manual IP input', (
@@ -843,4 +922,87 @@ void main() {
       await h3.stop();
     },
   );
+
+  test('MansionPathfinder A* navigates between all mansion rooms cleanly', () {
+    final pathfinder = MansionPathfinder.instance;
+    const waypoints = [
+      Offset(200, 200), // Library
+      Offset(1000, 180), // Foyer
+      Offset(1700, 200), // Dining Hall
+      Offset(1000, 710), // Central Hallway
+      Offset(200, 1100), // Kitchen
+      Offset(1000, 1100), // Lower Gallery
+      Offset(1800, 1150), // Basement Stairs
+    ];
+
+    for (var i = 0; i < waypoints.length; i++) {
+      for (var j = 0; j < waypoints.length; j++) {
+        if (i == j) continue;
+        final path = pathfinder.findPath(
+          waypoints[i],
+          waypoints[j],
+          avoidClosedDoors: true,
+        );
+        expect(path, isNotEmpty);
+        expect((path.last - waypoints[j]).distance, lessThan(1.0));
+        for (final pt in path) {
+          for (final wall in MansionLayout.allSolidWalls) {
+            expect(wall.contains(pt), isFalse);
+          }
+        }
+      }
+    }
+  });
+
+  test('Offline vs Bots respects role preferences and runs AI navigation', () async {
+    final controller = NetworkController();
+    addTearDown(controller.dispose);
+
+    await controller.startOfflineBotMatch(
+      playerName: 'SoloPlayer',
+      colorValue: 0xFFFFD580,
+      botCount: 4,
+      difficulty: BotDifficulty.nightmare,
+      rolePreference: BotRolePreference.survivor,
+      navigate: false,
+      roamSeconds: 0.12,
+      freezeSeconds: 0.12,
+      revealSeconds: 0.12,
+      huntSeconds: 60.0,
+    );
+
+    expect(controller.isOfflineMode, isTrue);
+    expect(controller.players.length, 5); // 1 human + 4 bots
+
+    // Wait through ROAM -> FREEZE -> REVEAL -> HUNT
+    await Future<void>.delayed(const Duration(milliseconds: 520));
+    expect(controller.gamePhase, NetworkProtocol.phaseHunt);
+    expect(controller.localPlayer?.isHunter, isFalse);
+    expect(controller.players.where((p) => p.isHunter).length, 1);
+
+    // Let bots move during Hunt and verify bots moved away from spawn
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    final botPlayers = controller.players.where((p) => p.id != controller.localPlayerId);
+    expect(botPlayers.any((b) => b.vx != 0.0 || b.vy != 0.0), isTrue);
+
+    await controller.leaveSession();
+
+    // Verify MONSTER role preference assigns human as Monster
+    await controller.startOfflineBotMatch(
+      playerName: 'HunterPlayer',
+      colorValue: 0xFFFF3B30,
+      botCount: 3,
+      difficulty: BotDifficulty.normal,
+      rolePreference: BotRolePreference.monster,
+      navigate: false,
+      roamSeconds: 0.10,
+      freezeSeconds: 0.10,
+      revealSeconds: 0.10,
+      huntSeconds: 60.0,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 420));
+    expect(controller.players.length, 4);
+    expect(controller.localPlayer?.isHunter, isTrue);
+    await controller.leaveSession();
+  });
 }

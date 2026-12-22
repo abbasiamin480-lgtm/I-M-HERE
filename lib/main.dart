@@ -1,11 +1,12 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'core/services/audio_manager.dart';
 import 'core/theme/horror_theme.dart';
 import 'network/network_controller.dart';
 import 'screens/game_screen.dart';
 import 'screens/lobby_screen.dart';
-import 'screens/title_screen.dart';
+import 'screens/splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -16,11 +17,19 @@ Future<void> main() async {
   ]);
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
+  // Start looping `assets/audio/bgm_im_here.mp3` immediately on launch.
+  await AudioManager.instance.startBgm();
+
   runApp(const LightsOutApp());
 }
 
 class LightsOutApp extends StatefulWidget {
-  const LightsOutApp({super.key});
+  const LightsOutApp({
+    super.key,
+    this.skipSplashDelay = false,
+  });
+
+  final bool skipSplashDelay;
 
   @override
   State<LightsOutApp> createState() => _LightsOutAppState();
@@ -81,11 +90,16 @@ class _LightsOutAppState extends State<LightsOutApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Lights Out: The Hunt',
+      title: "I'm here",
       debugShowCheckedModeBanner: false,
       navigatorKey: _navigatorKey,
       theme: HorrorPalette.buildTheme(),
-      home: TitleScreen(controller: _controller),
+      home: SplashScreen(
+        controller: _controller,
+        duration: widget.skipSplashDelay
+            ? const Duration(milliseconds: 50)
+            : const Duration(milliseconds: 3500),
+      ),
     );
   }
 }
