@@ -119,6 +119,12 @@ class NetworkController extends ChangeNotifier {
   int _localColorValue = HorrorPalette.characterColors.first.colorValue;
   String? _errorMessage;
 
+  @visibleForTesting
+  MansionSimulation? get offlineSimForTest => _offlineSim;
+
+  @visibleForTesting
+  void notifyListenersForTest() => _notifySafe();
+
   SessionStatus get status => _status;
   bool get isHost => _isHost;
   bool get isOfflineMode => _isOfflineMode;

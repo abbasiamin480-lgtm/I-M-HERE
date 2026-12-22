@@ -1164,4 +1164,240 @@ void main() {
       await tester.runAsync(() => controller.leaveSession());
     },
   );
+
+  testWidgets(
+    'HUD buttons & Joystick persist across Roam -> Freeze -> Reveal -> Hunt -> Caged -> Rescued -> Spectator (Survivor & Monster)',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(2400, 1080);
+      tester.view.devicePixelRatio = 3.0; // 800x360 logical phone
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      const screenSize = Size(800, 360);
+
+      void assertInsideScreen(Finder finder, String label) {
+        expect(finder, findsOneWidget, reason: '$label should be in widget tree');
+        final rect = tester.getRect(finder);
+        expect(rect.width, greaterThan(0), reason: '$label width > 0');
+        expect(rect.height, greaterThan(0), reason: '$label height > 0');
+        expect(rect.left, greaterThanOrEqualTo(0.0), reason: '$label left >= 0');
+        expect(rect.top, greaterThanOrEqualTo(0.0), reason: '$label top >= 0');
+        expect(
+          rect.right,
+          lessThanOrEqualTo(screenSize.width),
+          reason: '$label right <= ${screenSize.width}',
+        );
+        expect(
+          rect.bottom,
+          lessThanOrEqualTo(screenSize.height),
+          reason: '$label bottom <= ${screenSize.height}',
+        );
+      }
+
+      double slotOpacity(String slotKey) {
+        final slotFinder = find.byKey(ValueKey(slotKey));
+        final opacityFinder = find.descendant(
+          of: slotFinder,
+          matching: find.byType(Opacity),
+        );
+        return tester.widget<Opacity>(opacityFinder.first).opacity;
+      }
+
+      // ── 1. SURVIVOR TIMELINE: Roam -> Freeze -> Reveal -> Hunt -> Caged -> Rescued -> Spectator ──
+      final survController = NetworkController();
+      addTearDown(survController.dispose);
+
+      await tester.runAsync(() async {
+        await survController.startOfflineBotMatch(
+          playerName: 'TimelineSurv',
+          colorValue: 0xFFFFD580,
+          botCount: 3,
+          difficulty: BotDifficulty.normal,
+          rolePreference: BotRolePreference.survivor,
+          navigate: false,
+          roamSeconds: 0.25,
+          freezeSeconds: 0.25,
+          revealSeconds: 0.25,
+          huntSeconds: 120.0,
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HorrorPalette.buildTheme(),
+          home: GameScreen(
+            key: const ValueKey('surv_game_screen'),
+            controller: survController,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 40));
+
+      final initialGameState =
+          tester.state<GameWidgetState<LightsOutGame>>(
+        find.byType(GameWidget<LightsOutGame>),
+      );
+
+      final joystickFinder = find.byKey(const ValueKey('touch_joystick'));
+
+      // Phase: ROAM
+      expect(survController.gamePhase, NetworkProtocol.phaseRoam);
+      assertInsideScreen(joystickFinder, 'Roam Joystick');
+      assertInsideScreen(find.text('SPRINT'), 'Roam Sprint');
+      assertInsideScreen(find.text('LIGHT ON'), 'Roam Light');
+      expect(slotOpacity('hud_joystick_slot'), 1.0);
+      expect(slotOpacity('hud_right_controls_slot'), 1.0);
+
+      // Toggle flashlight to trigger GameScreen.setState and confirm GameWidget is NOT recreated
+      await tester.tap(find.text('LIGHT ON'));
+      await tester.pump();
+      expect(find.text('LIGHT OFF'), findsOneWidget);
+      expect(
+        identical(
+          tester.state<GameWidgetState<LightsOutGame>>(
+            find.byType(GameWidget<LightsOutGame>),
+          ),
+          initialGameState,
+        ),
+        isTrue,
+      );
+
+      // Phase: FREEZE (controls dimmed to 0.35, NOT removed!)
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump();
+      expect(survController.gamePhase, NetworkProtocol.phaseFreeze);
+      assertInsideScreen(joystickFinder, 'Freeze Joystick');
+      assertInsideScreen(find.text('SPRINT'), 'Freeze Sprint');
+      assertInsideScreen(find.text('LIGHT OFF'), 'Freeze Light');
+      expect(slotOpacity('hud_joystick_slot'), closeTo(0.35, 0.01));
+      expect(slotOpacity('hud_right_controls_slot'), closeTo(0.35, 0.01));
+
+      // Phase: REVEAL (Survivor unlocked immediately at 1.0!)
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump();
+      expect(survController.gamePhase, NetworkProtocol.phaseReveal);
+      assertInsideScreen(joystickFinder, 'Reveal Survivor Joystick');
+      assertInsideScreen(find.text('SPRINT'), 'Reveal Survivor Sprint');
+      expect(slotOpacity('hud_joystick_slot'), 1.0);
+      expect(slotOpacity('hud_right_controls_slot'), 1.0);
+
+      // Phase: HUNT (full 1.0 opacity & interactive)
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump();
+      expect(survController.gamePhase, NetworkProtocol.phaseHunt);
+      assertInsideScreen(joystickFinder, 'Hunt Survivor Joystick');
+      assertInsideScreen(find.text('SPRINT'), 'Hunt Survivor Sprint');
+      assertInsideScreen(find.text('LIGHT OFF'), 'Hunt Survivor Light');
+      expect(slotOpacity('hud_joystick_slot'), 1.0);
+      expect(slotOpacity('hud_right_controls_slot'), 1.0);
+
+      // State: CAGED -> dimmed to 0.35, still in tree & on screen
+      final sim = survController.offlineSimForTest!;
+      final humanId = survController.localPlayerId;
+      sim.players[humanId] = sim.players[humanId]!.copyWith(
+        isCaged: true,
+        cageTimer: 20.0,
+      );
+      survController.notifyListenersForTest();
+      await tester.pump();
+      assertInsideScreen(joystickFinder, 'Caged Joystick');
+      assertInsideScreen(find.text('SPRINT'), 'Caged Sprint');
+      expect(slotOpacity('hud_joystick_slot'), closeTo(0.35, 0.01));
+      expect(slotOpacity('hud_right_controls_slot'), closeTo(0.35, 0.01));
+
+      // State: RESCUED -> immediately returns to 1.0!
+      sim.players[humanId] = sim.players[humanId]!.copyWith(
+        isCaged: false,
+        cageTimer: 0.0,
+        rescueCount: 1,
+      );
+      survController.notifyListenersForTest();
+      await tester.pump();
+      assertInsideScreen(joystickFinder, 'Rescued Joystick');
+      assertInsideScreen(find.text('SPRINT'), 'Rescued Sprint');
+      expect(slotOpacity('hud_joystick_slot'), 1.0);
+      expect(slotOpacity('hud_right_controls_slot'), 1.0);
+
+      // State: SPECTATOR (dead survivor) -> < PREV and NEXT > buttons visible!
+      sim.players[humanId] = sim.players[humanId]!.copyWith(
+        isAlive: false,
+        isCaged: false,
+      );
+      survController.notifyListenersForTest();
+      await tester.pump();
+      expect(survController.isSpectating, isTrue);
+      assertInsideScreen(find.text('< PREV'), 'Spectator PREV');
+      assertInsideScreen(find.text('NEXT >'), 'Spectator NEXT');
+
+      // Ensure GameWidget remained the exact same state instance throughout
+      expect(
+        identical(
+          tester.state<GameWidgetState<LightsOutGame>>(
+            find.byType(GameWidget<LightsOutGame>),
+          ),
+          initialGameState,
+        ),
+        isTrue,
+      );
+
+      await tester.runAsync(() => survController.leaveSession());
+
+      // ── 2. MONSTER TIMELINE: Roam -> Freeze -> Reveal (stunned 0.35) -> Hunt (1.0) ──
+      final monController = NetworkController();
+      addTearDown(monController.dispose);
+
+      await tester.runAsync(() async {
+        await monController.startOfflineBotMatch(
+          playerName: 'TimelineMonster',
+          colorValue: 0xFFFF3B30,
+          botCount: 3,
+          difficulty: BotDifficulty.normal,
+          rolePreference: BotRolePreference.monster,
+          navigate: false,
+          roamSeconds: 0.20,
+          freezeSeconds: 0.20,
+          revealSeconds: 0.25,
+          huntSeconds: 120.0,
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HorrorPalette.buildTheme(),
+          home: GameScreen(
+            key: const ValueKey('mon_game_screen'),
+            controller: monController,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 40));
+
+      // Advance through Roam -> Freeze -> Reveal (Monster stunned)
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 480)));
+      await tester.pump();
+      expect(monController.gamePhase, NetworkProtocol.phaseReveal);
+      expect(monController.localPlayer?.isHunter, isTrue);
+      assertInsideScreen(joystickFinder, 'Reveal Monster Joystick');
+      assertInsideScreen(find.text('BLOOD SENSE'), 'Reveal Monster Blood Sense');
+      assertInsideScreen(find.text('LUNGE'), 'Reveal Monster Lunge');
+      assertInsideScreen(find.text('LIGHT ON'), 'Reveal Monster Light');
+      expect(slotOpacity('hud_joystick_slot'), closeTo(0.35, 0.01));
+      expect(slotOpacity('hud_right_controls_slot'), closeTo(0.35, 0.01));
+
+      // Advance to Hunt -> Monster unlocked at full 1.0 opacity!
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump();
+      expect(monController.gamePhase, NetworkProtocol.phaseHunt);
+      assertInsideScreen(joystickFinder, 'Hunt Monster Joystick');
+      assertInsideScreen(find.text('BLOOD SENSE'), 'Hunt Monster Blood Sense');
+      assertInsideScreen(find.text('LUNGE'), 'Hunt Monster Lunge');
+      assertInsideScreen(find.text('LIGHT ON'), 'Hunt Monster Light');
+      expect(slotOpacity('hud_joystick_slot'), 1.0);
+      expect(slotOpacity('hud_right_controls_slot'), 1.0);
+
+      await tester.runAsync(() => monController.leaveSession());
+    },
+  );
 }

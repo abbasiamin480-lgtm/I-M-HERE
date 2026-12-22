@@ -32,6 +32,7 @@ class GameScreen extends StatefulWidget {
 class _GameScreenState extends State<GameScreen>
     with SingleTickerProviderStateMixin {
   late final LightsOutGame _game;
+  late final Widget _gameCanvas;
   late final AnimationController _pulseController;
   final FocusNode _focusNode = FocusNode();
 
@@ -66,6 +67,14 @@ class _GameScreenState extends State<GameScreen>
   void initState() {
     super.initState();
     _game = LightsOutGame(controller: widget.controller);
+    _gameCanvas = Positioned.fill(
+      key: const ValueKey('persistent_game_canvas'),
+      child: GameWidget(
+        game: _game,
+        focusNode: _focusNode,
+        autofocus: true,
+      ),
+    );
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 520),
@@ -176,6 +185,13 @@ class _GameScreenState extends State<GameScreen>
 
     if (isHidingNow != _wasHiding && isAliveNow && !isCagedNow) {
       FeedbackService.instance.playClosetCreak();
+      if (isHidingNow) {
+        _sprintHeld = false;
+        _rescueHeld = false;
+        _repairHeld = false;
+        _joyDx = 0;
+        _joyDy = 0;
+      }
     }
     _wasHiding = isHidingNow;
 
@@ -212,10 +228,25 @@ class _GameScreenState extends State<GameScreen>
         _game.triggerCameraShake(intensity: 16.0, duration: 0.55);
         FeedbackService.instance.playFreezeSting();
         FeedbackService.instance.vibrateWarning();
+        if (local?.isHunter ?? false) {
+          _sprintHeld = false;
+          _rescueHeld = false;
+          _repairHeld = false;
+          _joyDx = 0;
+          _joyDy = 0;
+        }
       } else if (phase == NetworkProtocol.phaseHunt) {
+        _sprintHeld = false;
+        _rescueHeld = false;
+        _repairHeld = false;
         FeedbackService.instance.playMonsterRoar();
         FeedbackService.instance.vibrateShort();
       } else if (phase == NetworkProtocol.phaseEnded) {
+        _sprintHeld = false;
+        _rescueHeld = false;
+        _repairHeld = false;
+        _joyDx = 0;
+        _joyDy = 0;
         FeedbackService.instance.stopMonsterProximity();
         if (widget.controller.winner.contains('SURVIVORS')) {
           FeedbackService.instance.playVictorySting();
@@ -399,319 +430,420 @@ class _GameScreenState extends State<GameScreen>
           child: Stack(
             fit: StackFit.expand,
             children: [
+              _gameCanvas,
               Positioned.fill(
-                child: GameWidget(
-                  game: _game,
-                  focusNode: _focusNode,
-                  autofocus: true,
-                ),
-              ),
-              ListenableBuilder(
-                listenable: widget.controller,
-                builder: (context, _) {
-                  final local = widget.controller.localPlayer;
-                  final cameraTarget = widget.controller.cameraTargetPlayer;
-                  final phase = widget.controller.gamePhase;
-                  final remaining = widget.controller.remainingSeconds;
-                  final repairedFuses = widget.controller.repairedFuseCount;
-                  final freeSurvivors = widget.controller.players
-                      .where((p) => !p.isHunter && p.isAlive && !p.isCaged)
-                      .length;
-                  final aliveSurvivors = widget.controller.players
-                      .where((p) => !p.isHunter && p.isAlive)
-                      .length;
-                  final winner = widget.controller.winner;
-                  final isMonster = local?.isHunter ?? false;
-                  final isCaged = local?.isCaged ?? false;
-                  final isHiding = local?.isHiding ?? false;
-                  final isSpectating = widget.controller.isSpectating;
-                  final controlsLocked = isCaged ||
-                      isHiding ||
-                      isSpectating ||
-                      phase == NetworkProtocol.phaseFreeze ||
-                      (phase == NetworkProtocol.phaseReveal && isMonster);
-                  final cagedTeammates = widget.controller.cagedTeammates;
-                  final nearbyCaged = widget.controller.nearbyCagedTeammate;
-                  final nearbyFuse = widget.controller.nearbyUnrepairedFuseBox;
-                  final nearbyCloset = widget.controller.nearbyCloset;
-                  final nearbyDoor = widget.controller.nearbySlamDoor;
+                key: const ValueKey('persistent_hud_layer'),
+                child: ListenableBuilder(
+                  listenable: widget.controller,
+                  builder: (context, _) {
+                    final screenWidth = MediaQuery.sizeOf(context).width;
+                    final local = widget.controller.localPlayer;
+                    final cameraTarget = widget.controller.cameraTargetPlayer;
+                    final phase = widget.controller.gamePhase;
+                    final remaining = widget.controller.remainingSeconds;
+                    final repairedFuses = widget.controller.repairedFuseCount;
+                    final freeSurvivors = widget.controller.players
+                        .where((p) => !p.isHunter && p.isAlive && !p.isCaged)
+                        .length;
+                    final aliveSurvivors = widget.controller.players
+                        .where((p) => !p.isHunter && p.isAlive)
+                        .length;
+                    final winner = widget.controller.winner;
+                    final isMonster = local?.isHunter ?? false;
+                    final isCaged = local?.isCaged ?? false;
+                    final isHiding = local?.isHiding ?? false;
+                    final isSpectating = widget.controller.isSpectating;
+                    final isFrozenOrStunned = isCaged ||
+                        phase == NetworkProtocol.phaseFreeze ||
+                        (phase == NetworkProtocol.phaseReveal && isMonster);
+                    final controlsLocked =
+                        isFrozenOrStunned || isHiding || isSpectating;
+                    final cagedTeammates = widget.controller.cagedTeammates;
+                    final nearbyCaged = widget.controller.nearbyCagedTeammate;
+                    final nearbyFuse =
+                        widget.controller.nearbyUnrepairedFuseBox;
+                    final nearbyCloset = widget.controller.nearbyCloset;
+                    final nearbyDoor = widget.controller.nearbySlamDoor;
 
-                  return Stack(
-                    children: [
-                      if (phase == NetworkProtocol.phaseFreeze)
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
                         Positioned.fill(
-                          child: IgnorePointer(
-                            child: AnimatedBuilder(
-                              animation: _pulseController,
-                              builder: (context, _) {
-                                final alpha =
-                                    0.35 + 0.35 * _pulseController.value;
-                                return DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: RadialGradient(
-                                      radius: 0.9,
-                                      colors: [
-                                        Colors.transparent,
-                                        HorrorColors.bloodCrimson
-                                            .withValues(alpha: alpha * 0.55),
-                                        HorrorColors.glowingEmber
-                                            .withValues(alpha: alpha),
-                                      ],
-                                      stops: const [0.42, 0.78, 1.0],
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      SafeArea(
-                        child: Stack(
-                          children: [
-                            // Top HUD
-                            Positioned(
-                              top: 10,
-                              left: 14,
-                              right: 14,
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  _HudPill(
-                                    label: _roleLabel(local, phase),
-                                    borderColor: isMonster || isCaged
-                                        ? HorrorColors.glowingEmber
-                                        : HorrorColors.flashlightAmber,
-                                    textColor: isMonster || isCaged
-                                        ? HorrorColors.glowingEmber
-                                        : HorrorColors.flashlightAmber,
-                                  ),
-                                  _HudPill(
-                                    label:
-                                        '${cameraTarget != null ? MansionLayout.roomNameAt(cameraTarget.x, cameraTarget.y) : 'FOYER'}  •  FUSES: $repairedFuses/4',
-                                    borderColor: repairedFuses == 4
-                                        ? const Color(0xFF7ED957)
-                                        : HorrorColors.slateBorder,
-                                    textColor: HorrorColors.boneWhite,
-                                  ),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      _HudPill(
-                                        label: _phaseTimerLabel(
-                                          phase,
-                                          remaining,
-                                          freeSurvivors,
-                                        ),
-                                        borderColor: HorrorColors.bloodCrimson,
-                                        textColor: HorrorColors.boneWhite,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      if (kDebugMode) ...[
-                                        InkWell(
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                          onTap: () => setState(
-                                            () =>
-                                                _showDebugHud = !_showDebugHud,
+                          key: const ValueKey('freeze_vignette_slot'),
+                          child: phase == NetworkProtocol.phaseFreeze
+                              ? IgnorePointer(
+                                  child: AnimatedBuilder(
+                                    animation: _pulseController,
+                                    builder: (context, _) {
+                                      final alpha =
+                                          0.35 + 0.35 * _pulseController.value;
+                                      return DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          gradient: RadialGradient(
+                                            radius: 0.9,
+                                            colors: [
+                                              Colors.transparent,
+                                              HorrorColors.bloodCrimson
+                                                  .withValues(
+                                                      alpha: alpha * 0.55),
+                                              HorrorColors.glowingEmber
+                                                  .withValues(alpha: alpha),
+                                            ],
+                                            stops: const [0.42, 0.78, 1.0],
                                           ),
-                                          child: Container(
-                                            padding: const EdgeInsets.all(6),
-                                            decoration: BoxDecoration(
-                                              color: HorrorColors.pitchBlack
-                                                  .withValues(alpha: 0.84),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                        Positioned.fill(
+                          key: const ValueKey('hud_safe_area_slot'),
+                          child: SafeArea(
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                // Top HUD
+                                Positioned(
+                                  key: const ValueKey('hud_top_bar'),
+                                  top: 10,
+                                  left: 14,
+                                  right: 14,
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Flexible(
+                                        child: _HudPill(
+                                          label: _roleLabel(local, phase),
+                                          borderColor: isMonster || isCaged
+                                              ? HorrorColors.glowingEmber
+                                              : HorrorColors.flashlightAmber,
+                                          textColor: isMonster || isCaged
+                                              ? HorrorColors.glowingEmber
+                                              : HorrorColors.flashlightAmber,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: _HudPill(
+                                          label:
+                                              '${cameraTarget != null ? MansionLayout.roomNameAt(cameraTarget.x, cameraTarget.y) : 'FOYER'}  •  FUSES: $repairedFuses/4',
+                                          borderColor: repairedFuses == 4
+                                              ? const Color(0xFF7ED957)
+                                              : HorrorColors.slateBorder,
+                                          textColor: HorrorColors.boneWhite,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          _HudPill(
+                                            label: _phaseTimerLabel(
+                                              phase,
+                                              remaining,
+                                              freeSurvivors,
+                                            ),
+                                            borderColor:
+                                                HorrorColors.bloodCrimson,
+                                            textColor: HorrorColors.boneWhite,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          if (kDebugMode) ...[
+                                            InkWell(
                                               borderRadius:
                                                   BorderRadius.circular(8),
-                                              border: Border.all(
-                                                color: _showDebugHud
-                                                    ? HorrorColors.glowingEmber
-                                                    : HorrorColors.slateBorder,
-                                                width: 1.4,
+                                              onTap: () => setState(
+                                                () => _showDebugHud =
+                                                    !_showDebugHud,
+                                              ),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.all(6),
+                                                decoration: BoxDecoration(
+                                                  color: HorrorColors.pitchBlack
+                                                      .withValues(alpha: 0.84),
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                  border: Border.all(
+                                                    color: _showDebugHud
+                                                        ? HorrorColors
+                                                            .glowingEmber
+                                                        : HorrorColors
+                                                            .slateBorder,
+                                                    width: 1.4,
+                                                  ),
+                                                ),
+                                                child: Icon(
+                                                  Icons.bug_report,
+                                                  size: 18,
+                                                  color: _showDebugHud
+                                                      ? HorrorColors
+                                                          .glowingEmber
+                                                      : HorrorColors.ashGrey,
+                                                ),
                                               ),
                                             ),
-                                            child: Icon(
-                                              Icons.bug_report,
-                                              size: 18,
-                                              color: _showDebugHud
-                                                  ? HorrorColors.glowingEmber
-                                                  : HorrorColors.ashGrey,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                      ],
-                                      InkWell(
-                                        borderRadius: BorderRadius.circular(8),
-                                        onTap: _togglePauseMenu,
-                                        child: Container(
-                                          padding: const EdgeInsets.all(6),
-                                          decoration: BoxDecoration(
-                                            color: HorrorColors.pitchBlack
-                                                .withValues(alpha: 0.84),
+                                            const SizedBox(width: 8),
+                                          ],
+                                          InkWell(
                                             borderRadius:
                                                 BorderRadius.circular(8),
-                                            border: Border.all(
-                                              color:
-                                                  HorrorColors.flashlightAmber,
-                                              width: 1.4,
+                                            onTap: _togglePauseMenu,
+                                            child: Container(
+                                              padding: const EdgeInsets.all(6),
+                                              decoration: BoxDecoration(
+                                                color: HorrorColors.pitchBlack
+                                                    .withValues(alpha: 0.84),
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                border: Border.all(
+                                                  color: HorrorColors
+                                                      .flashlightAmber,
+                                                  width: 1.4,
+                                                ),
+                                              ),
+                                              child: const Icon(
+                                                Icons.settings,
+                                                size: 18,
+                                                color: HorrorColors
+                                                    .flashlightAmber,
+                                              ),
                                             ),
                                           ),
-                                          child: const Icon(
-                                            Icons.settings,
-                                            size: 18,
-                                            color: HorrorColors.flashlightAmber,
-                                          ),
-                                        ),
+                                        ],
                                       ),
                                     ],
                                   ),
-                                ],
-                              ),
-                            ),
-                            _buildPhaseBanner(
-                              phase: phase,
-                              remaining: remaining,
-                              isMonster: isMonster,
-                            ),
-                            if (!isMonster &&
-                                (local?.isAlive ?? true) &&
-                                cagedTeammates.isNotEmpty &&
-                                phase == NetworkProtocol.phaseHunt)
-                              Positioned(
-                                top: 50,
-                                left: 0,
-                                right: 0,
-                                child: IgnorePointer(
-                                  child: Center(
-                                    child: _CagedWarningBanner(
-                                      cagedPlayer: cagedTeammates.first,
-                                      isSelf:
-                                          cagedTeammates.first.id == local?.id,
+                                ),
+                                Positioned(
+                                  key: const ValueKey('hud_phase_banner'),
+                                  top: 52,
+                                  left: 0,
+                                  right: 0,
+                                  child: IgnorePointer(
+                                    child: _buildPhaseBannerText(
+                                      phase: phase,
+                                      isMonster: isMonster,
                                     ),
                                   ),
                                 ),
-                              ),
-                            if (isHiding)
-                              const Positioned(
-                                top: 54,
-                                left: 0,
-                                right: 0,
-                                child: IgnorePointer(
-                                  child: Center(
-                                    child: _HudPill(
-                                      label: 'HIDING IN CLOSET — STAY QUIET',
-                                      borderColor: HorrorColors.flashlightAmber,
-                                      textColor: HorrorColors.flashlightAmber,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            if (!isSpectating) ...[
-                              Positioned(
-                                left: 22,
-                                bottom: 18,
-                                child: _TouchJoystick(
-                                  locked: controlsLocked,
-                                  onChanged: (dx, dy) {
-                                    _joyDx = dx;
-                                    _joyDy = dy;
-                                  },
-                                ),
-                              ),
-                              Positioned(
-                                right: 20,
-                                bottom: 18,
-                                child: _buildRightControls(
-                                  local: local,
-                                  phase: phase,
-                                  isMonster: isMonster,
-                                  isHiding: isHiding,
-                                  controlsLocked: controlsLocked,
-                                  nearbyCaged: nearbyCaged,
-                                  nearbyFuse: nearbyFuse,
-                                  nearbyCloset: nearbyCloset,
-                                  nearbyDoor: nearbyDoor,
-                                ),
-                              ),
-                            ] else
-                              _buildSpectatorHud(cameraTarget),
-                            if (_showYouDiedOverlay)
-                              Positioned.fill(
-                                child: IgnorePointer(
-                                  child: Container(
-                                    color: HorrorColors.pitchBlack
-                                        .withValues(alpha: 0.78),
-                                    child: Center(
-                                      child: Text(
-                                        'YOU DIED',
-                                        style: TextStyle(
-                                          fontFamily: HorrorPalette.displayFont,
-                                          fontSize: 84,
-                                          letterSpacing: 4.0,
-                                          color: HorrorColors.glowingEmber,
-                                          shadows: [
-                                            Shadow(
-                                              color: HorrorColors.bloodCrimson,
-                                              blurRadius: 28,
+                                Positioned.fill(
+                                  key: const ValueKey('hud_freeze_countdown'),
+                                  child: IgnorePointer(
+                                    child: phase == NetworkProtocol.phaseFreeze
+                                        ? Center(
+                                            child: Text(
+                                              '${remaining.ceil().clamp(1, 5)}',
+                                              style: TextStyle(
+                                                fontFamily:
+                                                    HorrorPalette.displayFont,
+                                                fontSize: 108,
+                                                color:
+                                                    HorrorColors.glowingEmber,
+                                                shadows: [
+                                                  Shadow(
+                                                    color: HorrorColors
+                                                        .bloodCrimson,
+                                                    blurRadius: 24,
+                                                  ),
+                                                  const Shadow(
+                                                    color: Colors.black,
+                                                    offset: Offset(4, 4),
+                                                    blurRadius: 10,
+                                                  ),
+                                                ],
+                                              ),
                                             ),
-                                          ],
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
+                                ),
+                                Positioned(
+                                  key: const ValueKey('hud_status_banner'),
+                                  top: 50,
+                                  left: 0,
+                                  right: 0,
+                                  child: IgnorePointer(
+                                    child: isHiding
+                                        ? const Center(
+                                            child: _HudPill(
+                                              label:
+                                                  'HIDING IN CLOSET — STAY QUIET',
+                                              borderColor:
+                                                  HorrorColors.flashlightAmber,
+                                              textColor:
+                                                  HorrorColors.flashlightAmber,
+                                            ),
+                                          )
+                                        : (!isMonster &&
+                                                (local?.isAlive ?? true) &&
+                                                cagedTeammates.isNotEmpty &&
+                                                phase ==
+                                                    NetworkProtocol.phaseHunt)
+                                            ? Center(
+                                                child: _CagedWarningBanner(
+                                                  cagedPlayer:
+                                                      cagedTeammates.first,
+                                                  isSelf:
+                                                      cagedTeammates.first.id ==
+                                                          local?.id,
+                                                ),
+                                              )
+                                            : const SizedBox.shrink(),
+                                  ),
+                                ),
+                                // Bottom-Left Joystick (persistent across all active phases)
+                                Positioned(
+                                  key: const ValueKey('hud_joystick_slot'),
+                                  left: 22,
+                                  bottom: 18,
+                                  child: (!isSpectating &&
+                                          phase != NetworkProtocol.phaseEnded)
+                                      ? IgnorePointer(
+                                          ignoring: controlsLocked,
+                                          child: Opacity(
+                                            opacity:
+                                                controlsLocked ? 0.35 : 1.0,
+                                            child: _TouchJoystick(
+                                              key: const ValueKey(
+                                                  'touch_joystick'),
+                                              locked: controlsLocked,
+                                              onChanged: (dx, dy) {
+                                                _joyDx = dx;
+                                                _joyDy = dy;
+                                              },
+                                            ),
+                                          ),
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                                // Bottom-Right Controls (persistent across all active phases)
+                                Positioned(
+                                  key: const ValueKey('hud_right_controls_slot'),
+                                  right: 20,
+                                  bottom: 18,
+                                  child: (!isSpectating &&
+                                          phase != NetworkProtocol.phaseEnded)
+                                      ? ConstrainedBox(
+                                          constraints: BoxConstraints(
+                                            maxWidth: max(
+                                                220.0, screenWidth - 180.0),
+                                          ),
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.bottomRight,
+                                            child: IgnorePointer(
+                                              ignoring: isFrozenOrStunned,
+                                              child: Opacity(
+                                                opacity: isFrozenOrStunned
+                                                    ? 0.35
+                                                    : 1.0,
+                                                child: _buildRightControls(
+                                                  local: local,
+                                                  phase: phase,
+                                                  isMonster: isMonster,
+                                                  isHiding: isHiding,
+                                                  controlsLocked:
+                                                      controlsLocked,
+                                                  nearbyCaged: nearbyCaged,
+                                                  nearbyFuse: nearbyFuse,
+                                                  nearbyCloset: nearbyCloset,
+                                                  nearbyDoor: nearbyDoor,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                                if (isSpectating &&
+                                    phase != NetworkProtocol.phaseEnded)
+                                  _buildSpectatorHud(cameraTarget),
+                                if (_showYouDiedOverlay)
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: Container(
+                                        color: HorrorColors.pitchBlack
+                                            .withValues(alpha: 0.78),
+                                        child: Center(
+                                          child: Text(
+                                            'YOU DIED',
+                                            style: TextStyle(
+                                              fontFamily:
+                                                  HorrorPalette.displayFont,
+                                              fontSize: 84,
+                                              letterSpacing: 4.0,
+                                              color: HorrorColors.glowingEmber,
+                                              shadows: [
+                                                Shadow(
+                                                  color:
+                                                      HorrorColors.bloodCrimson,
+                                                  blurRadius: 28,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
+                                if (phase == NetworkProtocol.phaseEnded)
+                                  _buildEndOfRoundSummary(
+                                    winner: winner,
+                                    repairedFuses: repairedFuses,
+                                    aliveSurvivors: aliveSurvivors,
+                                  ),
+                                if (_showPauseMenu &&
+                                    phase != NetworkProtocol.phaseEnded)
+                                  _buildPauseOverlay(),
+                                if (_showDebugHud) _buildDebugHud(local, phase),
+                                Positioned(
+                                  left: 16,
+                                  right: 16,
+                                  bottom: 16,
+                                  child: IgnorePointer(
+                                    child: ValueListenableBuilder<String?>(
+                                      valueListenable: _game.errorNotifier,
+                                      builder: (context, errorMsg, _) {
+                                        if (errorMsg == null) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        return Container(
+                                          padding: const EdgeInsets.all(10),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xE68A0B0B),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            border: Border.all(
+                                              color: Colors.redAccent,
+                                              width: 1.5,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            'RENDER ERROR: $errorMsg',
+                                            style: const TextStyle(
+                                              fontFamily: HorrorPalette.hudFont,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            if (phase == NetworkProtocol.phaseEnded)
-                              _buildEndOfRoundSummary(
-                                winner: winner,
-                                repairedFuses: repairedFuses,
-                                aliveSurvivors: aliveSurvivors,
-                              ),
-                            if (_showPauseMenu &&
-                                phase != NetworkProtocol.phaseEnded)
-                              _buildPauseOverlay(),
-                            if (_showDebugHud) _buildDebugHud(local, phase),
-                            Positioned(
-                              left: 16,
-                              right: 16,
-                              bottom: 16,
-                              child: IgnorePointer(
-                                child: ValueListenableBuilder<String?>(
-                                  valueListenable: _game.errorNotifier,
-                                  builder: (context, errorMsg, _) {
-                                    if (errorMsg == null) {
-                                      return const SizedBox.shrink();
-                                    }
-                                    return Container(
-                                      padding: const EdgeInsets.all(10),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xE68A0B0B),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(
-                                          color: Colors.redAccent,
-                                          width: 1.5,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        'RENDER ERROR: $errorMsg',
-                                        style: const TextStyle(
-                                          fontFamily: HorrorPalette.hudFont,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ],
-                  );
-                },
+                      ],
+                    );
+                  },
+                ),
               ),
             ],
           ),
@@ -918,55 +1050,60 @@ class _GameScreenState extends State<GameScreen>
       child: Center(
         child: HorrorPanel(
           borderColor: HorrorColors.bloodCrimson,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              HorrorButton(
-                label: '< PREV',
-                compact: true,
-                primaryColor: HorrorColors.darkSlate,
-                accentColor: HorrorColors.flashlightAmber,
-                textColor: HorrorColors.flashlightAmber,
-                onPressed: hasMultiple
-                    ? () => widget.controller.cycleSpectator(-1)
-                    : null,
-              ),
-              const SizedBox(width: 16),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'SPECTATOR MODE (SURVIVORS ONLY)',
-                    style: TextStyle(
-                      fontFamily: HorrorPalette.hudFont,
-                      fontSize: 10,
-                      color: HorrorColors.ashGrey,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                HorrorButton(
+                  label: '< PREV',
+                  compact: true,
+                  primaryColor: HorrorColors.darkSlate,
+                  accentColor: HorrorColors.flashlightAmber,
+                  textColor: HorrorColors.flashlightAmber,
+                  onPressed: hasMultiple
+                      ? () => widget.controller.cycleSpectator(-1)
+                      : null,
+                ),
+                const SizedBox(width: 12),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'SPECTATOR MODE (SURVIVORS ONLY)',
+                      style: TextStyle(
+                        fontFamily: HorrorPalette.hudFont,
+                        fontSize: 10,
+                        color: HorrorColors.ashGrey,
+                      ),
                     ),
-                  ),
-                  Text(
-                    'SPECTATING: $targetName',
-                    style: const TextStyle(
-                      fontFamily: HorrorPalette.displayFont,
-                      fontSize: 22,
-                      letterSpacing: 1.6,
-                      color: HorrorColors.flashlightAmber,
+                    Text(
+                      'SPECTATING: $targetName',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: HorrorPalette.displayFont,
+                        fontSize: 22,
+                        letterSpacing: 1.6,
+                        color: HorrorColors.flashlightAmber,
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 16),
-              HorrorButton(
-                label: 'NEXT >',
-                compact: true,
-                primaryColor: HorrorColors.darkSlate,
-                accentColor: HorrorColors.flashlightAmber,
-                textColor: HorrorColors.flashlightAmber,
-                onPressed: hasMultiple
-                    ? () => widget.controller.cycleSpectator(1)
-                    : null,
-              ),
-            ],
+                  ],
+                ),
+                const SizedBox(width: 12),
+                HorrorButton(
+                  label: 'NEXT >',
+                  compact: true,
+                  primaryColor: HorrorColors.darkSlate,
+                  accentColor: HorrorColors.flashlightAmber,
+                  textColor: HorrorColors.flashlightAmber,
+                  onPressed: hasMultiple
+                      ? () => widget.controller.cycleSpectator(1)
+                      : null,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1003,89 +1140,41 @@ class _GameScreenState extends State<GameScreen>
     }
   }
 
-  Widget _buildPhaseBanner({
+  Widget _buildPhaseBannerText({
     required String phase,
-    required double remaining,
     required bool isMonster,
   }) {
     if (phase == NetworkProtocol.phaseRoam) {
-      return const Positioned(
-        top: 52,
-        left: 0,
-        right: 0,
-        child: IgnorePointer(
-          child: Center(
-            child: _HorrorBannerText(
-              title: 'SPREAD OUT...',
-              subtitle: 'Find somewhere to hide before the blackout',
-              color: HorrorColors.flashlightAmber,
-              fontSize: 38,
-            ),
-          ),
+      return const Center(
+        child: _HorrorBannerText(
+          title: 'SPREAD OUT...',
+          subtitle: 'Find somewhere to hide before the blackout',
+          color: HorrorColors.flashlightAmber,
+          fontSize: 38,
         ),
       );
     }
 
     if (phase == NetworkProtocol.phaseFreeze) {
-      final count = remaining.ceil().clamp(1, 5);
-      return IgnorePointer(
-        child: Stack(
-          children: [
-            const Positioned(
-              top: 52,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: _HorrorBannerText(
-                  title: "DON'T MOVE...",
-                  subtitle: 'Controls locked',
-                  color: HorrorColors.glowingEmber,
-                  fontSize: 42,
-                ),
-              ),
-            ),
-            Center(
-              child: Text(
-                '$count',
-                style: TextStyle(
-                  fontFamily: HorrorPalette.displayFont,
-                  fontSize: 108,
-                  color: HorrorColors.glowingEmber,
-                  shadows: [
-                    Shadow(
-                      color: HorrorColors.bloodCrimson,
-                      blurRadius: 24,
-                    ),
-                    const Shadow(
-                      color: Colors.black,
-                      offset: Offset(4, 4),
-                      blurRadius: 10,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
+      return const Center(
+        child: _HorrorBannerText(
+          title: "DON'T MOVE...",
+          subtitle: 'Controls locked',
+          color: HorrorColors.glowingEmber,
+          fontSize: 42,
         ),
       );
     }
 
     if (phase == NetworkProtocol.phaseReveal) {
-      return Positioned(
-        top: 56,
-        left: 0,
-        right: 0,
-        child: IgnorePointer(
-          child: Center(
-            child: _HorrorBannerText(
-              title: 'THE MONSTER AWAKENS!',
-              subtitle: isMonster
-                  ? 'YOU ARE THE MONSTER — STUNNED (2s)'
-                  : 'RUN! THE MONSTER IS STUNNED FOR 2 SECONDS!',
-              color: HorrorColors.glowingEmber,
-              fontSize: 42,
-            ),
-          ),
+      return Center(
+        child: _HorrorBannerText(
+          title: 'THE MONSTER AWAKENS!',
+          subtitle: isMonster
+              ? 'YOU ARE THE MONSTER — STUNNED (2s)'
+              : 'RUN! THE MONSTER IS STUNNED FOR 2 SECONDS!',
+          color: HorrorColors.glowingEmber,
+          fontSize: 42,
         ),
       );
     }
@@ -1263,13 +1352,20 @@ class _GameScreenState extends State<GameScreen>
                 onTap: _triggerLunge,
               ),
             ] else
-              _SprintHoldButton(
-                isPressed: _sprintHeld,
-                canSprint: !controlsLocked && stamina > 1.0,
-                locked: controlsLocked,
-                onHoldChanged: (held) {
-                  setState(() => _sprintHeld = controlsLocked ? false : held);
-                },
+              IgnorePointer(
+                ignoring: isHiding,
+                child: Opacity(
+                  opacity: isHiding ? 0.35 : 1.0,
+                  child: _SprintHoldButton(
+                    isPressed: _sprintHeld,
+                    canSprint: !controlsLocked && stamina > 1.0,
+                    locked: controlsLocked,
+                    onHoldChanged: (held) {
+                      setState(
+                          () => _sprintHeld = controlsLocked ? false : held);
+                    },
+                  ),
+                ),
               ),
           ],
         ),
@@ -1495,6 +1591,8 @@ class _HudPill extends StatelessWidget {
       ),
       child: Text(
         label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontFamily: HorrorPalette.hudFont,
           fontSize: 13,
@@ -1697,62 +1795,58 @@ class _SprintHoldButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final active = isPressed && canSprint && !locked;
-    return Opacity(
-      opacity: locked ? 0.38 : 1.0,
-      child: Listener(
-        onPointerDown: locked ? null : (_) => onHoldChanged(true),
-        onPointerUp: (_) => onHoldChanged(false),
-        onPointerCancel: (_) => onHoldChanged(false),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 90),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: active
-                  ? [HorrorColors.glowingEmber, HorrorColors.bloodCrimson]
-                  : [HorrorColors.bloodCrimson, HorrorColors.pitchBlack],
-            ),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: active
-                  ? HorrorColors.flashlightAmber
-                  : canSprint
-                      ? HorrorColors.glowingEmber
-                      : HorrorColors.slateBorder,
-              width: active ? 2.2 : 1.6,
-            ),
-            boxShadow: active
-                ? [
-                    BoxShadow(
-                      color: HorrorColors.glowingEmber.withValues(alpha: 0.45),
-                      blurRadius: 14,
-                    ),
-                  ]
-                : null,
+    return Listener(
+      onPointerDown: locked ? null : (_) => onHoldChanged(true),
+      onPointerUp: (_) => onHoldChanged(false),
+      onPointerCancel: (_) => onHoldChanged(false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 90),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: active
+                ? [HorrorColors.glowingEmber, HorrorColors.bloodCrimson]
+                : [HorrorColors.bloodCrimson, HorrorColors.pitchBlack],
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                locked ? Icons.lock : Icons.directions_run,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: active
+                ? HorrorColors.flashlightAmber
+                : canSprint
+                    ? HorrorColors.glowingEmber
+                    : HorrorColors.slateBorder,
+            width: active ? 2.2 : 1.6,
+          ),
+          boxShadow: active
+              ? [
+                  BoxShadow(
+                    color: HorrorColors.glowingEmber.withValues(alpha: 0.45),
+                    blurRadius: 14,
+                  ),
+                ]
+              : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              locked ? Icons.lock : Icons.directions_run,
+              color: canSprint ? HorrorColors.boneWhite : HorrorColors.ashGrey,
+              size: 20,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'SPRINT',
+              style: TextStyle(
+                fontFamily: HorrorPalette.displayFont,
+                fontSize: 20,
+                letterSpacing: 1.6,
                 color: canSprint ? HorrorColors.boneWhite : HorrorColors.ashGrey,
-                size: 20,
               ),
-              const SizedBox(width: 6),
-              Text(
-                'SPRINT',
-                style: TextStyle(
-                  fontFamily: HorrorPalette.displayFont,
-                  fontSize: 20,
-                  letterSpacing: 1.6,
-                  color:
-                      canSprint ? HorrorColors.boneWhite : HorrorColors.ashGrey,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -1761,6 +1855,7 @@ class _SprintHoldButton extends StatelessWidget {
 
 class _TouchJoystick extends StatefulWidget {
   const _TouchJoystick({
+    super.key,
     required this.onChanged,
     this.locked = false,
   });
@@ -1806,59 +1901,56 @@ class _TouchJoystickState extends State<_TouchJoystick> {
 
   @override
   Widget build(BuildContext context) {
-    return Opacity(
-      opacity: widget.locked ? 0.35 : 1.0,
-      child: GestureDetector(
-        onPanStart: widget.locked ? null : (d) => _updateOffset(d.localPosition),
-        onPanUpdate:
-            widget.locked ? null : (d) => _updateOffset(d.localPosition),
-        onPanEnd: (_) => _reset(),
-        onPanCancel: _reset,
-        child: Container(
-          width: _outerRadius * 2,
-          height: _outerRadius * 2,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: HorrorColors.darkSlate.withValues(alpha: 0.6),
-            border: Border.all(
-              color: widget.locked
-                  ? HorrorColors.glowingEmber
-                  : HorrorColors.flashlightAmber.withValues(alpha: 0.55),
-              width: 1.6,
-            ),
+    return GestureDetector(
+      onPanStart: widget.locked ? null : (d) => _updateOffset(d.localPosition),
+      onPanUpdate:
+          widget.locked ? null : (d) => _updateOffset(d.localPosition),
+      onPanEnd: (_) => _reset(),
+      onPanCancel: _reset,
+      child: Container(
+        width: _outerRadius * 2,
+        height: _outerRadius * 2,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: HorrorColors.darkSlate.withValues(alpha: 0.6),
+          border: Border.all(
+            color: widget.locked
+                ? HorrorColors.glowingEmber
+                : HorrorColors.flashlightAmber.withValues(alpha: 0.55),
+            width: 1.6,
           ),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Container(
-                width: 34,
-                height: 34,
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: HorrorColors.slateBorder.withValues(alpha: 0.7),
+                ),
+              ),
+            ),
+            Transform.translate(
+              offset: _knobOffset,
+              child: Container(
+                width: _knobRadius * 2,
+                height: _knobRadius * 2,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
+                  color: widget.locked
+                      ? HorrorColors.darkSlate
+                      : HorrorColors.bloodCrimson.withValues(alpha: 0.88),
                   border: Border.all(
-                    color: HorrorColors.slateBorder.withValues(alpha: 0.7),
+                    color: HorrorColors.glowingEmber,
+                    width: 1.8,
                   ),
                 ),
               ),
-              Transform.translate(
-                offset: _knobOffset,
-                child: Container(
-                  width: _knobRadius * 2,
-                  height: _knobRadius * 2,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: widget.locked
-                        ? HorrorColors.darkSlate
-                        : HorrorColors.bloodCrimson.withValues(alpha: 0.88),
-                    border: Border.all(
-                      color: HorrorColors.glowingEmber,
-                      width: 1.8,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
